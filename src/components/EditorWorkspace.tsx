@@ -112,13 +112,13 @@ const VIDEO_EDIT_PRESETS: VideoEditPreset[] = [
     description: "Crisp micro-detail clarity, clean highlights & edge pop",
     accent: "from-sky-500/20 to-emerald-400/20 border-sky-400/40",
     grade: {
-      exposure: 4,
-      contrast: 115,
-      saturation: 110,
-      temperature: 2,
-      vignette: 8,
-      glow: 8,
-      clarity: 75,
+      exposure: 0,
+      contrast: 108,
+      saturation: 104,
+      temperature: 0,
+      vignette: 0,
+      glow: 0,
+      clarity: 88,
       presetName: "Quality Enhancement",
     },
   },
@@ -170,11 +170,11 @@ interface ExportQualityPreset {
 }
 
 const EXPORT_QUALITY_PRESETS: ExportQualityPreset[] = [
-  { id: "720p-30", label: "720p 30fps", shortLabel: "720p 30fps", resolution: "1280x720", width: 1280, height: 720, fps: 30, videoBitsPerSecond: 10_000_000 },
-  { id: "720p-60", label: "720p 60fps", shortLabel: "720p 60fps", resolution: "1280x720", width: 1280, height: 720, fps: 60, videoBitsPerSecond: 14_000_000 },
-  { id: "1080p-30", label: "1080p 30fps", shortLabel: "1080p 30fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 30, videoBitsPerSecond: 18_000_000 },
-  { id: "1080p-60", label: "1080p 60fps", shortLabel: "1080p 60fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 60, videoBitsPerSecond: 26_000_000 },
-  { id: "4k-30", label: "4K 30fps", shortLabel: "4K 30fps", resolution: "3840x2160", width: 3840, height: 2160, fps: 30, videoBitsPerSecond: 42_000_000 },
+  { id: "720p-30", label: "720p 30fps", shortLabel: "720p 30fps", resolution: "1280x720", width: 1280, height: 720, fps: 30, videoBitsPerSecond: 14_000_000 },
+  { id: "720p-60", label: "720p 60fps", shortLabel: "720p 60fps", resolution: "1280x720", width: 1280, height: 720, fps: 60, videoBitsPerSecond: 20_000_000 },
+  { id: "1080p-30", label: "1080p 30fps", shortLabel: "1080p 30fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 30, videoBitsPerSecond: 28_000_000 },
+  { id: "1080p-60", label: "1080p 60fps", shortLabel: "1080p 60fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 60, videoBitsPerSecond: 38_000_000 },
+  { id: "4k-30", label: "4K 30fps", shortLabel: "4K 30fps", resolution: "3840x2160", width: 3840, height: 2160, fps: 30, videoBitsPerSecond: 60_000_000 },
 ];
 
 interface EditorWorkspaceProps {
@@ -959,12 +959,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             }
           }
 
-          // Pro Editor Glow / Highlight Halation Bloom pass (ultra-fast 160x90 halation buffer)
+          // Pro Editor Glow / Specular Highlight Halation Bloom pass (320x180 thresholded so dark lines stay crisp)
           if (glowVal > 0) {
             if (!glowCanvasRef.current) {
               const gc = document.createElement("canvas");
-              gc.width = 160;
-              gc.height = 90;
+              gc.width = 320;
+              gc.height = 180;
               glowCanvasRef.current = gc;
             }
             const gCanvas = glowCanvasRef.current;
@@ -973,8 +973,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               const gw = gCanvas.width;
               const gh = gCanvas.height;
               gCtx.clearRect(0, 0, gw, gh);
-              const blurPx = 2.5 + (glowVal / 100) * 6;
-              gCtx.filter = `blur(${blurPx.toFixed(1)}px) brightness(${125 + glowVal * 0.45}%) contrast(135%) saturate(120%)`;
+              const blurPx = 2.0 + (glowVal / 100) * 5.0;
+              gCtx.filter = `blur(${blurPx.toFixed(1)}px) brightness(${92 + glowVal * 0.25}%) contrast(160%) saturate(112%)`;
               gCtx.drawImage(
                 paintSource,
                 (dx / W) * gw,
@@ -985,7 +985,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               gCtx.filter = "none";
               ctx.save();
               ctx.globalCompositeOperation = "screen";
-              ctx.globalAlpha = Math.min(0.65, (glowVal / 100) * 0.58) * alpha;
+              ctx.globalAlpha = Math.min(0.45, (glowVal / 100) * 0.42) * alpha;
               ctx.drawImage(gCanvas, 0, 0, W, H);
               ctx.restore();
             }
@@ -1836,17 +1836,37 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       ]);
 
       if (codecConfigs.length === 0 && (exportWidth !== chosenPreset.width || exportHeight !== chosenPreset.height)) {
-        exportWidth = chosenPreset.width;
-        exportHeight = chosenPreset.height;
-        exportCanvas.width = exportWidth;
-        exportCanvas.height = exportHeight;
-        codecConfigs = await probeOptimalExportConfigs({
-          width: exportWidth,
-          height: exportHeight,
-          fps: chosenPreset.fps,
-          targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
-          profile: deviceProfile,
-        });
+        // First try height-capped portrait aspect (<= 2160px tall) before falling back to 16:9 container
+        if (exportHeight > chosenPreset.height) {
+          const cappedH = chosenPreset.height;
+          const cappedW = Math.max(360, Math.round(((cappedH * exportWidth) / exportHeight) / 2) * 2);
+          codecConfigs = await probeOptimalExportConfigs({
+            width: cappedW,
+            height: cappedH,
+            fps: chosenPreset.fps,
+            targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
+            profile: deviceProfile,
+          });
+          if (codecConfigs.length > 0) {
+            exportWidth = cappedW;
+            exportHeight = cappedH;
+            exportCanvas.width = exportWidth;
+            exportCanvas.height = exportHeight;
+          }
+        }
+        if (codecConfigs.length === 0) {
+          exportWidth = chosenPreset.width;
+          exportHeight = chosenPreset.height;
+          exportCanvas.width = exportWidth;
+          exportCanvas.height = exportHeight;
+          codecConfigs = await probeOptimalExportConfigs({
+            width: exportWidth,
+            height: exportHeight,
+            fps: chosenPreset.fps,
+            targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
+            profile: deviceProfile,
+          });
+        }
       }
 
       let canEncodeAudio = false;
@@ -1931,7 +1951,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           const totalFrames = Math.max(1, Math.ceil(exportEnd * fps));
           const frameStepSec = 1 / fps;
           const frameDurationUs = Math.round(frameStepSec * 1_000_000);
-          const keyframeInterval = fps * 2;
+          const keyframeInterval = fps;
           const previewModulo = deviceProfile.platform === "mobile" ? 3 : 1;
 
           const trackById = new Map(tracksRef.current.map((t) => [t.id, t]));

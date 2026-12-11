@@ -218,7 +218,9 @@ export function computeClipEnhancementMetrics(params: {
   upscaleStrength = Math.min(0.95, Math.max(upscaleStrength, (clarityVal / 100) * 0.85));
 
   let frameBoostStrength = 0;
-  if (autoEnhanceEnabled && isLowFps) {
+  // Only synthesize interpolated sub-frames when boosting >= 1.35x source FPS (e.g. 24/30 -> 60fps);
+  // keep 24/30 -> 30fps exports 100% single-frame crystal-sharp with zero motion-blend blur
+  if (autoEnhanceEnabled && isLowFps && targetFps / safeSrcFps >= 1.35) {
     const fpsGap = Math.max(0, targetFps - safeSrcFps);
     frameBoostStrength = Math.min(1, 0.55 + (fpsGap / Math.max(12, targetFps)) * 0.45);
   }
@@ -272,6 +274,7 @@ const FRAGMENT_SHADER_SRC = `
   uniform float u_enableInterp;
   uniform float u_upscaleStrength;
   uniform float u_highDetail;
+  uniform float u_skipGrade;
   uniform float u_exposure;
   uniform float u_contrast;
   uniform float u_saturation;
@@ -283,7 +286,7 @@ const FRAGMENT_SHADER_SRC = `
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
   }
 
-  // Normalized 5-tap GPU Catmull-Rom bicubic interpolation with soft overshoot guard
+  // Normalized 5-tap GPU Catmull-Rom bicubic interpolation with tight overshoot guard
   vec3 sampleCatmullRom(sampler2D tex, vec2 uv) {
     vec2 clampedUv = clamp(uv, vec2(0.0), vec2(1.0));
     vec2 samplePos = clampedUv * u_srcDims;
@@ -320,11 +323,11 @@ const FRAGMENT_SHADER_SRC = `
     vec3 result = (s0 * wt0 + s1 * wt1 + s2 * wt2 + s3 * wt3 + s4 * wt4) / max(wSum, 0.0001);
     vec3 localMin = min(s2, min(min(s0, s1), min(s3, s4)));
     vec3 localMax = max(s2, max(max(s0, s1), max(s3, s4)));
-    return clamp(result, localMin - 0.015, localMax + 0.015);
+    return clamp(result, localMin - 0.012, localMax + 0.012);
   }
 
   vec3 sampleBest(sampler2D tex, vec2 uv) {
-    if (u_highDetail > 0.5 || u_upscaleStrength > 0.25) {
+    if (u_highDetail > 0.5 || u_upscaleStrength > 0.2) {
       return sampleCatmullRom(tex, uv);
     }
     return texture2D(tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
@@ -381,12 +384,12 @@ const FRAGMENT_SHADER_SRC = `
     float e3 = candError(uv, v3);
     if (e3 < bestErr) { bestErr = e3; bestFlow = v3; }
 
-    float coherence = smoothstep(0.24, 0.035, bestErr);
+    float coherence = smoothstep(0.22, 0.03, bestErr);
     return bestFlow * coherence;
   }
 
   vec3 synthFrame(vec2 uv, out vec2 coherentCurrUv) {
-    if (u_enableInterp < 0.5) {
+    if (u_enableInterp < 0.5 || u_phase < 0.14 || u_phase > 0.86) {
       coherentCurrUv = uv;
       return sampleBest(u_currTex, uv);
     }
@@ -399,11 +402,11 @@ const FRAGMENT_SHADER_SRC = `
     vec3 warpedPrev = sampleBest(u_prevTex, uvFromPrev);
     vec3 warpedCurr = sampleBest(u_currTex, uvFromCurr);
     float sad = abs(luma(warpedPrev - warpedCurr));
-    float occlusionTrust = smoothstep(0.22, 0.03, sad);
+    float occlusionTrust = smoothstep(0.09, 0.015, sad);
     vec3 blended = mix(warpedPrev, warpedCurr, u_phase);
     vec3 sharpNearest = u_phase < 0.5 ? warpedPrev : warpedCurr;
 
-    return mix(sharpNearest, blended, occlusionTrust * 0.92 + 0.08);
+    return mix(sharpNearest, blended, occlusionTrust * 0.9 + 0.1);
   }
 
   void main() {
@@ -411,7 +414,7 @@ const FRAGMENT_SHADER_SRC = `
     vec2 baseUv;
     vec3 center = synthFrame(uv, baseUv);
 
-    // Highlight-Safe Contrast-Adaptive Super-Resolution (CAS)
+    // Source-Space Contrast-Adaptive Super-Resolution (CAS)
     if (u_upscaleStrength > 0.01) {
       vec2 sx = vec2(u_texelSize.x, 0.0);
       vec2 sy = vec2(0.0, u_texelSize.y);
@@ -443,35 +446,149 @@ const FRAGMENT_SHADER_SRC = `
       float lMax = luma(maxRGB);
       float casWeight = sqrt(clamp(min(lMin, 1.0 - lMax) / max(lMax, 0.0001), 0.0, 1.0));
 
-      // Protect specular highlights & deep shadows from clipping or amplifying block noise
       float highlightProtect = smoothstep(0.98, 0.74, centerLum);
       float shadowProtect = smoothstep(0.02, 0.14, centerLum);
 
       vec3 detail = center - crossBlur;
       float detailMag = abs(luma(detail));
-      float noiseGate = smoothstep(0.008, 0.036, detailMag);
+      float noiseGate = smoothstep(0.006, 0.03, detailMag);
 
-      float adaptiveGain = u_upscaleStrength * (0.42 + 0.62 * casWeight) * noiseGate * highlightProtect * shadowProtect;
+      float adaptiveGain = u_upscaleStrength * (0.48 + 0.68 * casWeight) * noiseGate * highlightProtect * shadowProtect;
       float lDetail = luma(detail);
-      vec3 reconstructed = center + vec3(lDetail) * adaptiveGain + (detail - vec3(lDetail)) * (adaptiveGain * 0.3);
+      vec3 reconstructed = center + vec3(lDetail) * adaptiveGain + (detail - vec3(lDetail)) * (adaptiveGain * 0.35);
 
-      // Strict anti-ringing envelope keeps clean anime/live-action lines without halos
-      vec3 clamped = clamp(reconstructed, minRGB - 0.012, maxRGB + 0.012);
-      center = mix(reconstructed, clamped, 0.85);
-
-      // User clarity slider boost (only when explicitly elevated)
-      if (u_clarity > 0.01) {
-        vec3 micro = center + (center - crossBlur) * (u_clarity * 0.34 * casWeight * highlightProtect);
-        center = clamp(micro, minRGB - 0.02, maxRGB + 0.02);
-      }
+      vec3 clamped = clamp(reconstructed, minRGB - 0.015, maxRGB + 0.015);
+      center = mix(reconstructed, clamped, 0.78);
     }
 
-    // Subtle filmic de-banding triangular dither breaks 8-bit dark-gradient macroblocking
+    if (u_skipGrade > 0.5) {
+      gl_FragColor = vec4(clamp(center, 0.0, 1.0), 1.0);
+      return;
+    }
+
     float dither = fract(sin(dot(uv * 256.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     center += vec3(dither * (0.6 / 255.0));
 
-    // Precision linear color grade
     vec3 color = center * u_exposure;
+    color = (color - 0.5) * u_contrast + 0.5;
+    float lum = luma(clamp(color, 0.0, 1.0));
+    color = mix(vec3(lum), color, u_saturation);
+
+    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+  }
+`;
+
+// Pass 2 (Output-Space Super-Resolution @ Full Target Width x Height):
+// 1. Directional Edge Thinning (Anime4K / Warp-Sharpen contour lock collapses wide blur slopes into 1px crisp edges)
+// 2. Multi-Radius Output-Space Unsharp Deconvolution (1.0px micro-crispness + 2.4px structure recovery)
+// 3. Highlight & Shadow Safe Envelope (prevents halos, clipping, or noise amplification)
+// 4. Precision Color Grade + Triangular De-Banding Dither
+const PASS2_FRAGMENT_SHADER_SRC = `
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+  #else
+    precision mediump float;
+  #endif
+
+  uniform sampler2D u_pass1Tex;
+  uniform vec2 u_outTexelSize;
+  uniform float u_refineStrength;
+  uniform float u_clarity;
+  uniform float u_exposure;
+  uniform float u_contrast;
+  uniform float u_saturation;
+
+  varying vec2 v_texCoord;
+
+  float luma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+  }
+
+  vec3 tap(vec2 uv) {
+    return texture2D(u_pass1Tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+  }
+
+  void main() {
+    vec2 uv = clamp(v_texCoord, vec2(0.0), vec2(1.0));
+    vec2 px = u_outTexelSize;
+
+    vec3 c  = tap(uv);
+    vec3 tl = tap(uv + vec2(-px.x, -px.y));
+    vec3 t  = tap(uv + vec2( 0.0,  -px.y));
+    vec3 tr = tap(uv + vec2( px.x, -px.y));
+    vec3 l  = tap(uv + vec2(-px.x,  0.0));
+    vec3 r  = tap(uv + vec2( px.x,  0.0));
+    vec3 bl = tap(uv + vec2(-px.x,  px.y));
+    vec3 b  = tap(uv + vec2( 0.0,   px.y));
+    vec3 br = tap(uv + vec2( px.x,  px.y));
+
+    if (u_refineStrength > 0.01 || u_clarity > 0.01) {
+      float lumTL = luma(tl); float lumT = luma(t); float lumTR = luma(tr);
+      float lumL  = luma(l);  float lumC = luma(c); float lumR  = luma(r);
+      float lumBL = luma(bl); float lumB = luma(b); float lumBR = luma(br);
+
+      // 1. Directional Edge-Normal Contour Lock (sharpens soft blurred slopes cleanly with zero jaggies)
+      float gx = (lumTR + 2.0 * lumR + lumBR) - (lumTL + 2.0 * lumL + lumBL);
+      float gy = (lumBL + 2.0 * lumB + lumBR) - (lumTL + 2.0 * lumT + lumTR);
+      float gradMag = length(vec2(gx, gy));
+
+      float highlightProtect = smoothstep(0.98, 0.72, lumC);
+      float shadowProtect = smoothstep(0.015, 0.11, lumC);
+
+      if (gradMag > 0.035 && u_refineStrength > 0.05) {
+        vec2 dir = (vec2(gx, gy) / gradMag) * px * (1.1 + u_refineStrength * 0.55);
+        vec3 pPos = tap(uv + dir);
+        vec3 pNeg = tap(uv - dir);
+        float lPos = luma(pPos);
+        float lNeg = luma(pNeg);
+        float span = abs(lPos - lNeg);
+        if (span > 0.025) {
+          vec3 targetPole = abs(lumC - lPos) < abs(lumC - lNeg) ? pPos : pNeg;
+          float midRatio = 1.0 - abs(2.0 * ((lumC - min(lPos, lNeg)) / span) - 1.0);
+          float warpWeight = clamp(midRatio * u_refineStrength * 0.42 * highlightProtect, 0.0, 0.42);
+          c = mix(c, targetPole, warpWeight);
+        }
+      }
+
+      // 2. Multi-Radius Output-Resolution Deconvolution (1px fine ink/hair + 2.4px macro-texture clarity)
+      vec3 blur1 = (t + b + l + r) * 0.25;
+      vec3 blur2 = (
+        tap(uv + vec2( px.x * 2.4, 0.0)) +
+        tap(uv + vec2(-px.x * 2.4, 0.0)) +
+        tap(uv + vec2(0.0,  px.y * 2.4)) +
+        tap(uv + vec2(0.0, -px.y * 2.4))
+      ) * 0.25;
+
+      vec3 fineDetail = c - blur1;
+      vec3 structDetail = c - blur2;
+
+      float detailEnergy = abs(luma(fineDetail)) + abs(luma(structDetail)) * 0.55;
+      float noiseGate = smoothstep(0.005, 0.028, detailEnergy);
+
+      vec3 localMin = min(min(min(tl, tr), min(bl, br)), min(min(t, b), min(l, r)));
+      vec3 localMax = max(max(max(tl, tr), max(bl, br)), max(max(t, b), max(l, r)));
+      localMin = min(localMin, c);
+      localMax = max(localMax, c);
+
+      float fineGain = (u_refineStrength * 0.72 + u_clarity * 0.45) * noiseGate * highlightProtect * shadowProtect;
+      float structGain = (u_refineStrength * 0.28 + u_clarity * 0.34) * noiseGate * highlightProtect * shadowProtect;
+
+      float lFine = luma(fineDetail);
+      float lStruct = luma(structDetail);
+      vec3 sharpened = c
+        + vec3(lFine) * fineGain + (fineDetail - vec3(lFine)) * (fineGain * 0.32)
+        + vec3(lStruct) * structGain + (structDetail - vec3(lStruct)) * (structGain * 0.28);
+
+      vec3 envelope = clamp(sharpened, localMin - 0.022, localMax + 0.022);
+      c = mix(sharpened, envelope, 0.8);
+    }
+
+    // Subtle filmic dither prevents 8-bit sky banding
+    float dither = fract(sin(dot(uv * 512.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    c += vec3(dither * (0.55 / 255.0));
+
+    // Precision linear color grade
+    vec3 color = c * u_exposure;
     color = (color - 0.5) * u_contrast + 0.5;
     float lum = luma(clamp(color, 0.0, 1.0));
     color = mix(vec3(lum), color, u_saturation);
@@ -484,7 +601,17 @@ export class VideoEnhanceEngine {
   private gl: WebGLRenderingContext | null = null;
   private glCanvas: HTMLCanvasElement | null = null;
   private program: WebGLProgram | null = null;
+  private refineProgram: WebGLProgram | null = null;
   private quadBuf: WebGLBuffer | null = null;
+  private fboQuadBuf: WebGLBuffer | null = null;
+  private fbo: WebGLFramebuffer | null = null;
+  private fboTex: WebGLTexture | null = null;
+  private fboW = 0;
+  private fboH = 0;
+  private posLoc1 = 0;
+  private uvLoc1 = 1;
+  private posLoc2 = 0;
+  private uvLoc2 = 1;
   private slots = new Map<string, ClipTemporalSlot>();
   private videoTracking = new WeakMap<HTMLVideoElement, VideoFrameTracking>();
   private fallbackTex: WebGLTexture | null = null;
@@ -498,10 +625,21 @@ export class VideoEnhanceEngine {
     enableInterp: WebGLUniformLocation | null;
     upscaleStrength: WebGLUniformLocation | null;
     highDetail: WebGLUniformLocation | null;
+    skipGrade: WebGLUniformLocation | null;
     exposure: WebGLUniformLocation | null;
     contrast: WebGLUniformLocation | null;
     saturation: WebGLUniformLocation | null;
     clarity: WebGLUniformLocation | null;
+  } | null = null;
+
+  private refineUniforms: {
+    pass1Tex: WebGLUniformLocation | null;
+    outTexelSize: WebGLUniformLocation | null;
+    refineStrength: WebGLUniformLocation | null;
+    clarity: WebGLUniformLocation | null;
+    exposure: WebGLUniformLocation | null;
+    contrast: WebGLUniformLocation | null;
+    saturation: WebGLUniformLocation | null;
   } | null = null;
 
   constructor() {
@@ -546,19 +684,26 @@ export class VideoEnhanceEngine {
         return shader;
       };
 
-      const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-      const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-      if (!vs || !fs) return;
+      const linkProg = (vsSrc: string, fsSrc: string) => {
+        const vs = compile(gl.VERTEX_SHADER, vsSrc);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return null;
+        const p = gl.createProgram();
+        if (!p) return null;
+        gl.attachShader(p, vs);
+        gl.attachShader(p, fs);
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+          gl.deleteProgram(p);
+          return null;
+        }
+        return p;
+      };
 
-      const prog = gl.createProgram();
+      const prog = linkProg(VERTEX_SHADER_SRC, FRAGMENT_SHADER_SRC);
       if (!prog) return;
-      gl.attachShader(prog, vs);
-      gl.attachShader(prog, fs);
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        gl.deleteProgram(prog);
-        return;
-      }
+
+      const refineProg = linkProg(VERTEX_SHADER_SRC, PASS2_FRAGMENT_SHADER_SRC);
 
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -573,12 +718,25 @@ export class VideoEnhanceEngine {
         gl.STATIC_DRAW
       );
 
-      const posLoc = gl.getAttribLocation(prog, "a_position");
-      const uvLoc = gl.getAttribLocation(prog, "a_texCoord");
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
-      gl.enableVertexAttribArray(uvLoc);
-      gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
+      const fboBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, fboBuf);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([
+          -1, -1, 0, 0,
+           1, -1, 1, 0,
+          -1,  1, 0, 1,
+           1,  1, 1, 1,
+        ]),
+        gl.STATIC_DRAW
+      );
+
+      this.posLoc1 = gl.getAttribLocation(prog, "a_position");
+      this.uvLoc1 = gl.getAttribLocation(prog, "a_texCoord");
+      if (refineProg) {
+        this.posLoc2 = gl.getAttribLocation(refineProg, "a_position");
+        this.uvLoc2 = gl.getAttribLocation(refineProg, "a_texCoord");
+      }
 
       const fallbackTex = this.createTex(gl);
       if (fallbackTex) {
@@ -599,7 +757,10 @@ export class VideoEnhanceEngine {
       this.gl = gl;
       this.glCanvas = canvas;
       this.program = prog;
+      this.refineProgram = refineProg;
       this.quadBuf = buf;
+      this.fboQuadBuf = fboBuf;
+      this.fbo = gl.createFramebuffer();
       this.fallbackTex = fallbackTex;
       this.uniforms = {
         prevTex: gl.getUniformLocation(prog, "u_prevTex"),
@@ -610,15 +771,49 @@ export class VideoEnhanceEngine {
         enableInterp: gl.getUniformLocation(prog, "u_enableInterp"),
         upscaleStrength: gl.getUniformLocation(prog, "u_upscaleStrength"),
         highDetail: gl.getUniformLocation(prog, "u_highDetail"),
+        skipGrade: gl.getUniformLocation(prog, "u_skipGrade"),
         exposure: gl.getUniformLocation(prog, "u_exposure"),
         contrast: gl.getUniformLocation(prog, "u_contrast"),
         saturation: gl.getUniformLocation(prog, "u_saturation"),
         clarity: gl.getUniformLocation(prog, "u_clarity"),
       };
+      if (refineProg) {
+        this.refineUniforms = {
+          pass1Tex: gl.getUniformLocation(refineProg, "u_pass1Tex"),
+          outTexelSize: gl.getUniformLocation(refineProg, "u_outTexelSize"),
+          refineStrength: gl.getUniformLocation(refineProg, "u_refineStrength"),
+          clarity: gl.getUniformLocation(refineProg, "u_clarity"),
+          exposure: gl.getUniformLocation(refineProg, "u_exposure"),
+          contrast: gl.getUniformLocation(refineProg, "u_contrast"),
+          saturation: gl.getUniformLocation(refineProg, "u_saturation"),
+        };
+      }
     } catch {
       this.gl = null;
       this.glCanvas = null;
     }
+  }
+
+  private ensureFbo(gl: WebGLRenderingContext, w: number, h: number): boolean {
+    if (!this.fbo || !this.refineProgram || !this.refineUniforms) return false;
+    if (this.fboTex && this.fboW === w && this.fboH === h) return true;
+
+    if (!this.fboTex) {
+      this.fboTex = this.createTex(gl);
+    }
+    if (!this.fboTex) return false;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!complete) return false;
+
+    this.fboW = w;
+    this.fboH = h;
+    return true;
   }
 
   private createTex(gl: WebGLRenderingContext): WebGLTexture | null {
@@ -888,10 +1083,30 @@ export class VideoEnhanceEngine {
       }
     }
 
+    const g = opts.grade;
+    const exposureMul = opts.bypassAllEdits ? 1 : Math.max(0.25, 1 + g.exposure * 0.012);
+    const contrastMul = opts.bypassAllEdits
+      ? 1
+      : Math.max(0.5, (g.contrast + clarityVal * 0.05) / 100);
+    const satMul = opts.bypassAllEdits ? 1 : Math.max(0, g.saturation / 100);
+    const clarityNormalized = opts.bypassAllEdits ? 0 : Math.max(0, clarityVal / 100);
+    const upscaleVal = opts.bypassAllEdits ? 0 : metrics.upscaleStrength;
+
+    // Run 2-Pass Super-Resolution (Pass 1 FBO -> Pass 2 Output-Space Edge Reconstruction) when enhancing/exporting
+    const useTwoPass =
+      !opts.bypassAllEdits &&
+      (upscaleVal > 0.05 || clarityNormalized > 0.05) &&
+      this.ensureFbo(gl, outW, outH);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, useTwoPass ? this.fbo : null);
     gl.viewport(0, 0, outW, outH);
     gl.useProgram(prog);
     if (this.quadBuf) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+      gl.enableVertexAttribArray(this.posLoc1);
+      gl.vertexAttribPointer(this.posLoc1, 2, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(this.uvLoc1);
+      gl.vertexAttribPointer(this.uvLoc1, 2, gl.FLOAT, false, 16, 8);
     }
 
     gl.activeTexture(gl.TEXTURE0);
@@ -908,29 +1123,44 @@ export class VideoEnhanceEngine {
     gl.uniform2f(u.srcDims, safeW, safeH);
     gl.uniform1f(u.phase, phase);
     gl.uniform1f(u.enableInterp, enableInterp);
-    gl.uniform1f(
-      u.upscaleStrength,
-      opts.bypassAllEdits ? 0 : metrics.upscaleStrength
-    );
+    gl.uniform1f(u.upscaleStrength, upscaleVal);
     gl.uniform1f(
       u.highDetail,
       opts.isExportMode || profile.recommendedDetailQuality === "high" ? 1 : 0
     );
-
-    const g = opts.grade;
-    const exposureMul = opts.bypassAllEdits ? 1 : Math.max(0.25, 1 + g.exposure * 0.012);
-    const contrastMul = opts.bypassAllEdits
-      ? 1
-      : Math.max(0.5, (g.contrast + clarityVal * 0.05) / 100);
-    const satMul = opts.bypassAllEdits ? 1 : Math.max(0, g.saturation / 100);
-    const clarityNormalized = opts.bypassAllEdits ? 0 : Math.max(0, clarityVal / 100);
-
+    gl.uniform1f(u.skipGrade, useTwoPass ? 1 : 0);
     gl.uniform1f(u.exposure, exposureMul);
     gl.uniform1f(u.contrast, contrastMul);
     gl.uniform1f(u.saturation, satMul);
     gl.uniform1f(u.clarity, clarityNormalized);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (useTwoPass && this.refineProgram && this.refineUniforms && this.fboTex) {
+      const ru = this.refineUniforms;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, outW, outH);
+      gl.useProgram(this.refineProgram);
+      if (this.fboQuadBuf) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.fboQuadBuf);
+        gl.enableVertexAttribArray(this.posLoc2);
+        gl.vertexAttribPointer(this.posLoc2, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(this.uvLoc2);
+        gl.vertexAttribPointer(this.uvLoc2, 2, gl.FLOAT, false, 16, 8);
+      }
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      gl.uniform1i(ru.pass1Tex, 0);
+      gl.uniform2f(ru.outTexelSize, 1 / outW, 1 / outH);
+      gl.uniform1f(ru.refineStrength, opts.isExportMode ? Math.min(1, Math.max(0.68, upscaleVal)) : upscaleVal * 0.85);
+      gl.uniform1f(ru.clarity, clarityNormalized);
+      gl.uniform1f(ru.exposure, exposureMul);
+      gl.uniform1f(ru.contrast, contrastMul);
+      gl.uniform1f(ru.saturation, satMul);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
 
     return {
       canvas: glCanvas,
@@ -941,15 +1171,22 @@ export class VideoEnhanceEngine {
   public dispose() {
     this.clearAllSlots();
     if (this.gl) {
+      if (this.fboTex) this.gl.deleteTexture(this.fboTex);
+      if (this.fbo) this.gl.deleteFramebuffer(this.fbo);
       if (this.fallbackTex) this.gl.deleteTexture(this.fallbackTex);
       if (this.quadBuf) this.gl.deleteBuffer(this.quadBuf);
+      if (this.fboQuadBuf) this.gl.deleteBuffer(this.fboQuadBuf);
       if (this.program) this.gl.deleteProgram(this.program);
+      if (this.refineProgram) this.gl.deleteProgram(this.refineProgram);
       const loseCtx = this.gl.getExtension("WEBGL_lose_context");
       loseCtx?.loseContext();
     }
     this.gl = null;
     this.glCanvas = null;
     this.program = null;
+    this.refineProgram = null;
+    this.fbo = null;
+    this.fboTex = null;
   }
 }
 
@@ -978,7 +1215,7 @@ export async function probeOptimalExportConfigs(params: {
 
   const adjustedBitrate =
     profile.platform === "mobile" && profile.gpuTier === "compact"
-      ? Math.round(targetBitsPerSecond * 0.88)
+      ? Math.round(targetBitsPerSecond * 0.94)
       : targetBitsPerSecond;
 
   const decodeRate =
@@ -991,10 +1228,11 @@ export async function probeOptimalExportConfigs(params: {
         : 1.0;
 
   const maxDim = Math.max(width, height);
+  const pixelCount = width * height;
   const vp9Candidates =
-    maxDim >= 3840
+    pixelCount >= 2_500_000 || maxDim >= 2560
       ? ["vp09.00.51.08", "vp09.00.50.08", "vp09.00.41.08"]
-      : maxDim >= 1920 || fps >= 60
+      : pixelCount >= 1_500_000 || maxDim >= 1920 || fps >= 60
         ? ["vp09.00.41.08", "vp09.00.40.08", "vp09.00.50.08"]
         : ["vp09.00.31.08", "vp09.00.40.08", "vp09.00.41.08"];
 
