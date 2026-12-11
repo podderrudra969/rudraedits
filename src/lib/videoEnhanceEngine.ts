@@ -32,8 +32,10 @@ export interface EnhanceRenderOptions {
   sourceType: "video" | "image";
   sourceWidth: number;
   sourceHeight: number;
-  targetWidth: number;
-  targetHeight: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  targetQualityWidth: number;
+  targetQualityHeight: number;
   targetFps: number;
   sourceTimelineSec: number;
   declaredFps?: number;
@@ -130,7 +132,7 @@ export function detectDeviceProfile(): DeviceHardwareProfile {
         loseCtx?.loseContext();
       }
     } catch {
-      // Ignore probe error on headless/restricted browsers
+      // Ignore probe failure
     }
   }
 
@@ -198,28 +200,27 @@ export function computeClipEnhancementMetrics(params: {
   const safeSrcFps = Math.max(8, Math.min(120, sourceFps || 30));
 
   const resRatio = Math.max(targetWidth / safeSrcW, targetHeight / safeSrcH);
-  const isLowQuality = safeSrcH < 720 || resRatio > 1.2;
-  const isLowFps = safeSrcFps < targetFps - 2;
+  const isLowQuality = safeSrcH < targetHeight * 0.9 || safeSrcW < targetWidth * 0.9 || safeSrcH < 720;
+  const isLowFps = safeSrcFps < targetFps - 1.5;
 
   let upscaleStrength = 0;
   if (autoEnhanceEnabled) {
-    if (safeSrcH < 540 || resRatio >= 1.8) {
-      upscaleStrength = 0.92;
-    } else if (safeSrcH < 720 || resRatio >= 1.3) {
-      upscaleStrength = 0.68;
+    if (safeSrcH < 540 || resRatio >= 1.9) {
+      upscaleStrength = 0.96;
+    } else if (resRatio >= 1.35 || safeSrcH < 720) {
+      upscaleStrength = 0.78;
     } else if (resRatio > 1.05) {
-      upscaleStrength = 0.42;
+      upscaleStrength = 0.52;
     } else {
-      // Gentle clean micro-detail restoration even for native clips
-      upscaleStrength = 0.22;
+      upscaleStrength = 0.28;
     }
   }
-  upscaleStrength = Math.min(1, Math.max(upscaleStrength, (clarityVal / 100) * 0.9));
+  upscaleStrength = Math.min(1, Math.max(upscaleStrength, (clarityVal / 100) * 0.92));
 
   let frameBoostStrength = 0;
   if (autoEnhanceEnabled && isLowFps) {
     const fpsGap = Math.max(0, targetFps - safeSrcFps);
-    frameBoostStrength = Math.min(1, 0.45 + (fpsGap / Math.max(15, targetFps)) * 0.55);
+    frameBoostStrength = Math.min(1, 0.55 + (fpsGap / Math.max(12, targetFps)) * 0.45);
   }
 
   return {
@@ -246,16 +247,20 @@ const VERTEX_SHADER_SRC = `
   }
 `;
 
-// Single-pass GPU shader:
-// 1. Local Optical Flow Motion-Compensated Frame Synthesis (prevTex <-> currTex)
-// 2. Noise-gated Edge-Aware Super-Resolution Unsharp Reconstruction
-// 3. Anti-ringing clamp + Precision Color Grading (exposure, contrast, saturation, clarity)
+// Studio-Grade Single-Pass GPU Pipeline:
+// 1. Multi-Scale Bidirectional Optical Flow with Candidate SAD Verification (prev -> curr)
+//    - Proper forward-velocity sign: prev(uv - v*phase) <-> curr(uv + v*(1-phase))
+//    - 4-candidate block matching (static, coarse, boosted, fine-refined) stops background shimmer & double edges
+// 2. Hardware-Accelerated 5-Tap Catmull-Rom Bicubic Resampling
+// 3. FidelityFX CAS-style Contrast-Adaptive Super-Resolution + Noise-Floor Coring + Anti-Ringing Clamp
+// 4. Shadow De-banding Dither + Precision Linear Color Grading
 const FRAGMENT_SHADER_SRC = `
   precision mediump float;
 
   uniform sampler2D u_prevTex;
   uniform sampler2D u_currTex;
   uniform vec2 u_texelSize;
+  uniform vec2 u_srcDims;
   uniform float u_phase;
   uniform float u_enableInterp;
   uniform float u_upscaleStrength;
@@ -271,116 +276,184 @@ const FRAGMENT_SHADER_SRC = `
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
   }
 
-  vec3 sampleBicubicSoft(sampler2D tex, vec2 uv) {
-    vec2 dx = vec2(u_texelSize.x, 0.0);
-    vec2 dy = vec2(0.0, u_texelSize.y);
-    vec3 c  = texture2D(tex, uv).rgb;
-    vec3 l  = texture2D(tex, uv - dx).rgb;
-    vec3 r  = texture2D(tex, uv + dx).rgb;
-    vec3 u  = texture2D(tex, uv - dy).rgb;
-    vec3 d  = texture2D(tex, uv + dy).rgb;
-    return c * 0.6 + (l + r + u + d) * 0.1;
+  // Fast 5-tap GPU Catmull-Rom bicubic interpolation using bilinear hardware taps
+  vec3 sampleCatmullRom(sampler2D tex, vec2 uv) {
+    vec2 samplePos = uv * u_srcDims;
+    vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
+    vec2 f = samplePos - texPos1;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+
+    vec2 w0 = f2 - 0.5 * (f3 + f);
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    vec2 w3 = 0.5 * (f3 - f2);
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+
+    vec2 w12 = w1 + w2;
+    vec2 offset12 = w2 / max(w12, vec2(0.0001));
+
+    vec2 tc0  = (texPos1 - 1.0) * u_texelSize;
+    vec2 tc3  = (texPos1 + 2.0) * u_texelSize;
+    vec2 tc12 = (texPos1 + offset12) * u_texelSize;
+
+    vec3 result = vec3(0.0);
+    result += texture2D(tex, clamp(vec2(tc12.x, tc0.y),  vec2(0.0), vec2(1.0))).rgb * (w12.x * w0.y);
+    result += texture2D(tex, clamp(vec2(tc0.x,  tc12.y), vec2(0.0), vec2(1.0))).rgb * (w0.x  * w12.y);
+    result += texture2D(tex, clamp(vec2(tc12.x, tc12.y), vec2(0.0), vec2(1.0))).rgb * (w12.x * w12.y);
+    result += texture2D(tex, clamp(vec2(tc3.x,  tc12.y), vec2(0.0), vec2(1.0))).rgb * (w3.x  * w12.y);
+    result += texture2D(tex, clamp(vec2(tc12.x, tc3.y),  vec2(0.0), vec2(1.0))).rgb * (w12.x * w3.y);
+    return max(result, vec3(0.0));
+  }
+
+  vec3 sampleBest(sampler2D tex, vec2 uv) {
+    if (u_highDetail > 0.5 || u_upscaleStrength > 0.45) {
+      return sampleCatmullRom(tex, uv);
+    }
+    return texture2D(tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+  }
+
+  float candError(vec2 uv, vec2 v) {
+    vec2 uvP = clamp(uv - v * u_phase, vec2(0.0), vec2(1.0));
+    vec2 uvC = clamp(uv + v * (1.0 - u_phase), vec2(0.0), vec2(1.0));
+    vec3 pC = texture2D(u_prevTex, uvP).rgb;
+    vec3 cC = texture2D(u_currTex, uvC).rgb;
+    // Slight neighborhood check improves structural lock on thin lines
+    vec2 off = u_texelSize * 1.5;
+    vec3 pN = texture2D(u_prevTex, clamp(uvP + off, vec2(0.0), vec2(1.0))).rgb;
+    vec3 cN = texture2D(u_currTex, clamp(uvC + off, vec2(0.0), vec2(1.0))).rgb;
+    return abs(luma(pC - cC)) * 0.7 + length(pC - cC) * 0.2 + abs(luma(pN - cN)) * 0.35;
   }
 
   vec3 synthFrame(vec2 uv) {
-    vec3 currC = texture2D(u_currTex, uv).rgb;
     if (u_enableInterp < 0.5) {
-      return currC;
+      return sampleBest(u_currTex, uv);
     }
 
-    vec3 prevC = texture2D(u_prevTex, uv).rgb;
-    float lp = luma(prevC);
-    float lc = luma(currC);
-    float dt = lc - lp;
+    vec3 prev0 = texture2D(u_prevTex, uv).rgb;
+    vec3 curr0 = texture2D(u_currTex, uv).rgb;
+    float dt0 = luma(curr0) - luma(prev0);
 
-    // If frames are identical or very small change, simple crisp blend avoids micro-jitter
-    if (abs(dt) < 0.012) {
-      return mix(prevC, currC, u_phase);
-    }
+    // Coarse-scale gradient optical flow captures fast pans and moving vehicles
+    vec2 cx = vec2(u_texelSize.x * 3.5, 0.0);
+    vec2 cy = vec2(0.0, u_texelSize.y * 3.5);
+    float pgx = luma(texture2D(u_prevTex, uv + cx).rgb) - luma(texture2D(u_prevTex, uv - cx).rgb);
+    float pgy = luma(texture2D(u_prevTex, uv + cy).rgb) - luma(texture2D(u_prevTex, uv - cy).rgb);
+    float cgx = luma(texture2D(u_currTex, uv + cx).rgb) - luma(texture2D(u_currTex, uv - cx).rgb);
+    float cgy = luma(texture2D(u_currTex, uv + cy).rgb) - luma(texture2D(u_currTex, uv - cy).rgb);
 
-    // Single-pass Lucas-Kanade gradient optical flow displacement
-    vec2 dx = vec2(u_texelSize.x * 1.5, 0.0);
-    vec2 dy = vec2(0.0, u_texelSize.y * 1.5);
+    vec2 gCoarse = 0.5 * vec2(pgx + cgx, pgy + cgy);
+    vec2 maxShift = u_texelSize * 16.0;
+    vec2 vCoarse = clamp((-dt0 * gCoarse) / (dot(gCoarse, gCoarse) + 0.009) * (u_texelSize * 4.5), -maxShift, maxShift);
 
-    float pGradX = luma(texture2D(u_prevTex, uv + dx).rgb) - luma(texture2D(u_prevTex, uv - dx).rgb);
-    float pGradY = luma(texture2D(u_prevTex, uv + dy).rgb) - luma(texture2D(u_prevTex, uv - dy).rgb);
-    float cGradX = luma(texture2D(u_currTex, uv + dx).rgb) - luma(texture2D(u_currTex, uv - dx).rgb);
-    float cGradY = luma(texture2D(u_currTex, uv + dy).rgb) - luma(texture2D(u_currTex, uv - dy).rgb);
+    // Fine-scale residual optical flow polish
+    vec2 fx = vec2(u_texelSize.x * 1.25, 0.0);
+    vec2 fy = vec2(0.0, u_texelSize.y * 1.25);
+    float fpgx = luma(texture2D(u_prevTex, uv + fx).rgb) - luma(texture2D(u_prevTex, uv - fx).rgb);
+    float fpgy = luma(texture2D(u_prevTex, uv + fy).rgb) - luma(texture2D(u_prevTex, uv - fy).rgb);
+    float fcgx = luma(texture2D(u_currTex, uv + fx).rgb) - luma(texture2D(u_currTex, uv - fx).rgb);
+    float fcgy = luma(texture2D(u_currTex, uv + fy).rgb) - luma(texture2D(u_currTex, uv - fy).rgb);
+    vec2 gFine = 0.5 * vec2(fpgx + fcgx, fpgy + fcgy);
+    vec2 vFine = clamp((-dt0 * gFine) / (dot(gFine, gFine) + 0.012) * (u_texelSize * 1.8), -u_texelSize * 6.0, u_texelSize * 6.0);
 
-    vec2 grad = 0.5 * vec2(pGradX + cGradX, pGradY + cGradY);
-    float gradMag2 = dot(grad, grad);
+    // Evaluate bidirectional SAD error across 4 motion hypotheses
+    vec2 bestFlow = vec2(0.0);
+    float bestErr = candError(uv, bestFlow);
 
-    // Compute motion vector in UV space clamped to safe local window (~6 source pixels)
-    vec2 rawFlow = (-dt * grad) / (gradMag2 + 0.014);
-    vec2 maxShift = u_texelSize * 6.0;
-    vec2 flow = clamp(rawFlow * (u_texelSize * 2.2), -maxShift, maxShift);
+    vec2 v1 = vCoarse;
+    float e1 = candError(uv, v1);
+    if (e1 < bestErr) { bestErr = e1; bestFlow = v1; }
 
-    vec2 uvFromPrev = clamp(uv + flow * u_phase, vec2(0.0), vec2(1.0));
-    vec2 uvFromCurr = clamp(uv - flow * (1.0 - u_phase), vec2(0.0), vec2(1.0));
+    vec2 v2 = vCoarse * 1.85;
+    float e2 = candError(uv, v2);
+    if (e2 < bestErr) { bestErr = e2; bestFlow = v2; }
 
-    vec3 warpedPrev = texture2D(u_prevTex, uvFromPrev).rgb;
-    vec3 warpedCurr = texture2D(u_currTex, uvFromCurr).rgb;
+    vec2 v3 = clamp(vCoarse * 0.65 + vFine, -maxShift, maxShift);
+    float e3 = candError(uv, v3);
+    if (e3 < bestErr) { bestErr = e3; bestFlow = v3; }
 
-    // Occlusion confidence check: protect crisp moving edges from ghosting
-    float diff = length(warpedPrev - warpedCurr);
-    float coherentBlend = smoothstep(0.32, 0.06, diff);
+    // Forward-tracked bidirectional lookup using Catmull-Rom reconstruction
+    vec2 uvFromPrev = clamp(uv - bestFlow * u_phase, vec2(0.0), vec2(1.0));
+    vec2 uvFromCurr = clamp(uv + bestFlow * (1.0 - u_phase), vec2(0.0), vec2(1.0));
+
+    vec3 warpedPrev = sampleBest(u_prevTex, uvFromPrev);
+    vec3 warpedCurr = sampleBest(u_currTex, uvFromCurr);
+
+    // Occlusion confidence weight prevents ghosting when objects reveal/hide background
+    float coherence = smoothstep(0.26, 0.035, bestErr);
     vec3 blended = mix(warpedPrev, warpedCurr, u_phase);
-    vec3 nearest = u_phase < 0.5 ? warpedPrev : warpedCurr;
+    vec3 sharpNearest = u_phase < 0.5 ? warpedPrev : warpedCurr;
 
-    return mix(nearest, blended, coherentBlend * 0.85 + 0.15);
+    return mix(sharpNearest, blended, coherence * 0.9 + 0.1);
   }
 
   void main() {
     vec2 uv = clamp(v_texCoord, vec2(0.0), vec2(1.0));
     vec3 center = synthFrame(uv);
 
-    // Super-Resolution detail reconstruction & noise-gated sharpening
+    // Contrast-Adaptive Super-Resolution (CAS) + Noise-Gated Edge Reconstruction
     if (u_upscaleStrength > 0.01) {
       vec2 sx = vec2(u_texelSize.x, 0.0);
       vec2 sy = vec2(0.0, u_texelSize.y);
 
-      vec3 n1 = synthFrame(uv - sx);
-      vec3 n2 = synthFrame(uv + sx);
-      vec3 n3 = synthFrame(uv - sy);
-      vec3 n4 = synthFrame(uv + sy);
+      vec3 nL = texture2D(u_currTex, clamp(uv - sx, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nR = texture2D(u_currTex, clamp(uv + sx, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nU = texture2D(u_currTex, clamp(uv - sy, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nD = texture2D(u_currTex, clamp(uv + sy, vec2(0.0), vec2(1.0))).rgb;
 
-      vec3 blur4 = (n1 + n2 + n3 + n4) * 0.25;
-      vec3 neighborMin = min(min(n1, n2), min(n3, n4));
-      vec3 neighborMax = max(max(n1, n2), max(n3, n4));
-      neighborMin = min(neighborMin, center);
-      neighborMax = max(neighborMax, center);
-
-      if (u_highDetail > 0.5) {
-        vec3 d1 = synthFrame(uv - sx - sy);
-        vec3 d2 = synthFrame(uv + sx - sy);
-        vec3 d3 = synthFrame(uv - sx + sy);
-        vec3 d4 = synthFrame(uv + sx + sy);
-        blur4 = blur4 * 0.65 + (d1 + d2 + d3 + d4) * 0.0875;
+      if (u_enableInterp > 0.5 && u_phase < 0.5) {
+        nL = mix(texture2D(u_prevTex, clamp(uv - sx, vec2(0.0), vec2(1.0))).rgb, nL, u_phase);
+        nR = mix(texture2D(u_prevTex, clamp(uv + sx, vec2(0.0), vec2(1.0))).rgb, nR, u_phase);
+        nU = mix(texture2D(u_prevTex, clamp(uv - sy, vec2(0.0), vec2(1.0))).rgb, nU, u_phase);
+        nD = mix(texture2D(u_prevTex, clamp(uv + sy, vec2(0.0), vec2(1.0))).rgb, nD, u_phase);
       }
 
-      vec3 detail = center - blur4;
-      float detailLuma = abs(luma(detail));
+      vec3 crossBlur = (nL + nR + nU + nD) * 0.25;
+      vec3 minRGB = min(min(nL, nR), min(nU, nD));
+      vec3 maxRGB = max(max(nL, nR), max(nU, nD));
 
-      // Noise floor gate suppresses JPEG/MP4 block artifact amplification
-      float noiseGate = smoothstep(0.008, 0.045, detailLuma);
-      float sharpGain = u_upscaleStrength * 1.45 * noiseGate;
+      if (u_highDetail > 0.5) {
+        vec3 d1 = texture2D(u_currTex, clamp(uv - sx - sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d2 = texture2D(u_currTex, clamp(uv + sx - sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d3 = texture2D(u_currTex, clamp(uv - sx + sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d4 = texture2D(u_currTex, clamp(uv + sx + sy, vec2(0.0), vec2(1.0))).rgb;
+        crossBlur = crossBlur * 0.65 + (d1 + d2 + d3 + d4) * 0.0875;
+        minRGB = min(minRGB, min(min(d1, d2), min(d3, d4)));
+        maxRGB = max(maxRGB, max(max(d1, d2), max(d3, d4)));
+      }
 
-      // Preserve luma crispness cleanly while lightly restoring chroma
+      minRGB = min(minRGB, center);
+      maxRGB = max(maxRGB, center);
+
+      float lMin = luma(minRGB);
+      float lMax = luma(maxRGB);
+      // CAS adaptive contrast weight boosts mid-contrast texture while protecting clipped highlights/shadows
+      float casWeight = sqrt(clamp(min(lMin, 1.0 - lMax) / max(lMax, 0.0001), 0.0, 1.0));
+
+      vec3 detail = center - crossBlur;
+      float detailMag = abs(luma(detail));
+      // Noise coring gate ignores MPEG compression block noise in flat regions
+      float noiseGate = smoothstep(0.006, 0.034, detailMag);
+
+      float adaptiveGain = u_upscaleStrength * (0.7 + 0.95 * casWeight) * noiseGate;
       float lDetail = luma(detail);
-      vec3 enhanced = center + vec3(lDetail) * sharpGain + (detail - vec3(lDetail)) * (sharpGain * 0.45);
+      vec3 reconstructed = center + vec3(lDetail) * adaptiveGain + (detail - vec3(lDetail)) * (adaptiveGain * 0.35);
 
-      // Soft anti-ringing clamp
-      vec3 clamped = clamp(enhanced, neighborMin - 0.035, neighborMax + 0.035);
-      center = mix(enhanced, clamped, 0.72);
+      // Tight anti-ringing envelope prevents halo artifacts around high-contrast edges
+      vec3 clamped = clamp(reconstructed, minRGB - 0.025, maxRGB + 0.025);
+      center = mix(reconstructed, clamped, 0.72);
 
-      // Subtle shadow/compression de-band local clarity
+      // Local micro-contrast clarity boost
       if (u_clarity > 0.01) {
-        vec3 localContrast = center + (center - blur4) * (u_clarity * 0.45);
-        center = clamp(localContrast, 0.0, 1.0);
+        vec3 micro = center + (center - crossBlur) * (u_clarity * 0.42 * casWeight + u_clarity * 0.14);
+        center = clamp(micro, 0.0, 1.0);
       }
     }
 
-    // Precision color grade (exposure, contrast, saturation)
+    // Subtle filmic de-banding triangular dither breaks 8-bit dark-gradient macroblocking
+    float dither = fract(sin(dot(uv * u_srcDims, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    center += vec3(dither * (0.75 / 255.0));
+
+    // Precision linear color grade
     vec3 color = center * u_exposure;
     color = (color - 0.5) * u_contrast + 0.5;
     float lum = luma(clamp(color, 0.0, 1.0));
@@ -403,6 +476,7 @@ export class VideoEnhanceEngine {
     prevTex: WebGLUniformLocation | null;
     currTex: WebGLUniformLocation | null;
     texelSize: WebGLUniformLocation | null;
+    srcDims: WebGLUniformLocation | null;
     phase: WebGLUniformLocation | null;
     enableInterp: WebGLUniformLocation | null;
     upscaleStrength: WebGLUniformLocation | null;
@@ -471,7 +545,6 @@ export class VideoEnhanceEngine {
 
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      // Fullscreen quad with standard WebGL bottom-up texture upload flipped to top-down via texCoord V=1..0
       gl.bufferData(
         gl.ARRAY_BUFFER,
         new Float32Array([
@@ -515,6 +588,7 @@ export class VideoEnhanceEngine {
         prevTex: gl.getUniformLocation(prog, "u_prevTex"),
         currTex: gl.getUniformLocation(prog, "u_currTex"),
         texelSize: gl.getUniformLocation(prog, "u_texelSize"),
+        srcDims: gl.getUniformLocation(prog, "u_srcDims"),
         phase: gl.getUniformLocation(prog, "u_phase"),
         enableInterp: gl.getUniformLocation(prog, "u_enableInterp"),
         upscaleStrength: gl.getUniformLocation(prog, "u_upscaleStrength"),
@@ -595,6 +669,83 @@ export class VideoEnhanceEngine {
     return tracking;
   }
 
+  // Explicitly sample a freshly decoded video frame into the temporal ring buffer (used by export lookahead)
+  public ingestVideoFrame(
+    clipKey: string,
+    vid: HTMLVideoElement,
+    mediaTimeSec: number,
+    fallbackFps = 30
+  ) {
+    const gl = this.gl;
+    if (!gl || gl.isContextLost() || vid.readyState < 2 || vid.videoWidth <= 0) return;
+
+    const tracking = this.trackVideoElement(vid, fallbackFps);
+    const sourceFps = tracking.estFps || fallbackFps;
+    let slot = this.slots.get(clipKey);
+    if (!slot) {
+      slot = {
+        clipKey,
+        prevTex: this.createTex(gl),
+        currTex: this.createTex(gl),
+        prevMediaTime: -1,
+        currMediaTime: -1,
+        estStepSec: 1 / Math.max(10, sourceFps),
+        lastMediaTimeSeen: -1,
+        lastPresentedCount: -1,
+        measuredFps: sourceFps,
+        hasValidPrev: false,
+        hasValidCurr: false,
+        width: vid.videoWidth,
+        height: vid.videoHeight,
+      };
+      this.slots.set(clipKey, slot);
+    }
+
+    if (slot.width !== vid.videoWidth || slot.height !== vid.videoHeight) {
+      slot.hasValidPrev = false;
+      slot.hasValidCurr = false;
+      slot.width = vid.videoWidth;
+      slot.height = vid.videoHeight;
+    }
+
+    const presented = tracking.presentedFrames;
+    const estStep = 1 / Math.max(10, sourceFps);
+    slot.estStepSec = estStep;
+
+    const isBigJump = slot.hasValidCurr && Math.abs(mediaTimeSec - slot.currMediaTime) > Math.max(0.32, estStep * 4.5);
+    if (!slot.hasValidCurr || isBigJump) {
+      if (slot.currTex) {
+        gl.bindTexture(gl.TEXTURE_2D, slot.currTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+        slot.currMediaTime = mediaTimeSec;
+        slot.lastMediaTimeSeen = mediaTimeSec;
+        slot.lastPresentedCount = presented;
+        slot.hasValidCurr = true;
+        slot.hasValidPrev = false;
+      }
+      return;
+    }
+
+    const hasPresentedAdvance = presented > 0 && presented !== slot.lastPresentedCount;
+    const hasTimeAdvance = mediaTimeSec - slot.currMediaTime >= estStep * 0.4;
+    if (hasPresentedAdvance || (presented <= 0 && hasTimeAdvance)) {
+      const oldPrev = slot.prevTex;
+      slot.prevTex = slot.currTex;
+      slot.currTex = oldPrev;
+      slot.prevMediaTime = slot.currMediaTime;
+      slot.hasValidPrev = true;
+
+      if (!slot.currTex) slot.currTex = this.createTex(gl);
+      if (slot.currTex) {
+        gl.bindTexture(gl.TEXTURE_2D, slot.currTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+      }
+      slot.currMediaTime = mediaTimeSec;
+      slot.lastMediaTimeSeen = mediaTimeSec;
+      slot.lastPresentedCount = presented;
+    }
+  }
+
   public getMeasuredFps(vid: HTMLVideoElement, fallbackFps = 30): number {
     const tracking = this.trackVideoElement(vid, fallbackFps);
     return tracking.estFps || fallbackFps;
@@ -608,6 +759,7 @@ export class VideoEnhanceEngine {
     slot.prevMediaTime = -1;
     slot.currMediaTime = -1;
     slot.lastMediaTimeSeen = -1;
+    slot.lastPresentedCount = -1;
   }
 
   public clearAllSlots() {
@@ -633,8 +785,8 @@ export class VideoEnhanceEngine {
     }
 
     const profile = detectDeviceProfile();
-    const outW = Math.min(profile.maxTextureSize, Math.max(16, Math.round(opts.targetWidth)));
-    const outH = Math.min(profile.maxTextureSize, Math.max(16, Math.round(opts.targetHeight)));
+    const outW = Math.min(profile.maxTextureSize, Math.max(16, Math.round(opts.canvasWidth)));
+    const outH = Math.min(profile.maxTextureSize, Math.max(16, Math.round(opts.canvasHeight)));
     if (glCanvas.width !== outW || glCanvas.height !== outH) {
       glCanvas.width = outW;
       glCanvas.height = outH;
@@ -642,105 +794,63 @@ export class VideoEnhanceEngine {
 
     const clarityVal = opts.bypassAllEdits ? 0 : opts.grade.clarity ?? 0;
     let sourceFps = opts.declaredFps ?? 30;
-    let presentedCount = -1;
     let vidMediaTime = opts.sourceTimelineSec;
 
     if (opts.sourceType === "video") {
       const vid = opts.sourceEl as HTMLVideoElement;
       const tracking = this.trackVideoElement(vid, sourceFps);
       sourceFps = tracking.estFps || sourceFps;
-      presentedCount = tracking.presentedFrames;
       vidMediaTime = Number.isFinite(vid.currentTime) ? vid.currentTime : opts.sourceTimelineSec;
+      this.ingestVideoFrame(opts.clipKey, vid, vidMediaTime, sourceFps);
+    } else {
+      // Static image frame upload
+      let slot = this.slots.get(opts.clipKey);
+      if (!slot) {
+        slot = {
+          clipKey: opts.clipKey,
+          prevTex: this.createTex(gl),
+          currTex: this.createTex(gl),
+          prevMediaTime: 0,
+          currMediaTime: 0,
+          estStepSec: 1 / 30,
+          lastMediaTimeSeen: 0,
+          lastPresentedCount: -1,
+          measuredFps: 30,
+          hasValidPrev: false,
+          hasValidCurr: false,
+          width: opts.sourceWidth,
+          height: opts.sourceHeight,
+        };
+        this.slots.set(opts.clipKey, slot);
+      }
+      if (!slot.hasValidCurr && slot.currTex) {
+        gl.bindTexture(gl.TEXTURE_2D, slot.currTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, opts.sourceEl);
+        slot.hasValidCurr = true;
+      }
     }
 
+    // Calibrate enhancement intensity directly against user's selected Export Target Resolution & FPS
     const metrics = computeClipEnhancementMetrics({
       sourceWidth: opts.sourceWidth,
       sourceHeight: opts.sourceHeight,
       sourceFps,
-      targetWidth: outW,
-      targetHeight: outH,
+      targetWidth: opts.targetQualityWidth,
+      targetHeight: opts.targetQualityHeight,
       targetFps: opts.targetFps,
       autoEnhanceEnabled: opts.autoEnhanceEnabled && !opts.bypassAllEdits,
       clarityVal,
     });
 
-    // Manage dual GPU texture slot for temporal motion synthesis
-    let slot = this.slots.get(opts.clipKey);
-    if (!slot) {
-      slot = {
-        clipKey: opts.clipKey,
-        prevTex: this.createTex(gl),
-        currTex: this.createTex(gl),
-        prevMediaTime: -1,
-        currMediaTime: -1,
-        estStepSec: 1 / Math.max(12, sourceFps),
-        lastMediaTimeSeen: -1,
-        lastPresentedCount: -1,
-        measuredFps: sourceFps,
-        hasValidPrev: false,
-        hasValidCurr: false,
-        width: opts.sourceWidth,
-        height: opts.sourceHeight,
-      };
-      this.slots.set(opts.clipKey, slot);
-    }
-
-    if (slot.width !== opts.sourceWidth || slot.height !== opts.sourceHeight) {
-      slot.hasValidPrev = false;
-      slot.hasValidCurr = false;
-      slot.width = opts.sourceWidth;
-      slot.height = opts.sourceHeight;
-    }
-
-    slot.estStepSec = 1 / Math.max(10, sourceFps);
-    const frameDelta = Math.abs(vidMediaTime - slot.currMediaTime);
-    const isSeekOrCutJump = slot.hasValidCurr && frameDelta > Math.max(0.28, slot.estStepSec * 4.5);
-
-    const hasPresentedAdvance =
-      presentedCount > 0 && presentedCount !== slot.lastPresentedCount;
-    const hasTimeAdvance =
-      opts.sourceType === "video" &&
-      Math.abs(vidMediaTime - slot.lastMediaTimeSeen) >= slot.estStepSec * 0.45;
-
-    if (!slot.hasValidCurr || isSeekOrCutJump) {
-      // Upload current decoded frame cleanly to currTex and clear stale prevTex on cut/seek
-      if (slot.currTex) {
-        gl.bindTexture(gl.TEXTURE_2D, slot.currTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, opts.sourceEl);
-        slot.currMediaTime = vidMediaTime;
-        slot.lastMediaTimeSeen = vidMediaTime;
-        slot.lastPresentedCount = presentedCount;
-        slot.hasValidCurr = true;
-        slot.hasValidPrev = false;
-      }
-    } else if (
-      opts.sourceType === "video" &&
-      (hasPresentedAdvance || (presentedCount <= 0 && hasTimeAdvance))
-    ) {
-      // Genuine new video frame decoded: promote currTex -> prevTex and upload new currTex
-      const oldPrev = slot.prevTex;
-      slot.prevTex = slot.currTex;
-      slot.currTex = oldPrev;
-      slot.prevMediaTime = slot.currMediaTime;
-      slot.hasValidPrev = true;
-
-      if (!slot.currTex) slot.currTex = this.createTex(gl);
-      if (slot.currTex) {
-        gl.bindTexture(gl.TEXTURE_2D, slot.currTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, opts.sourceEl);
-      }
-      slot.currMediaTime = vidMediaTime;
-      slot.lastMediaTimeSeen = vidMediaTime;
-      slot.lastPresentedCount = presentedCount;
-    }
-
-    // Compute exact normalized interpolation phase across prev -> curr
+    const slot = this.slots.get(opts.clipKey);
     let enableInterp = 0;
     let phase = 1;
+
     if (
       !opts.bypassAllEdits &&
       opts.sourceType === "video" &&
       metrics.frameBoostStrength > 0.05 &&
+      slot &&
       slot.hasValidPrev &&
       slot.hasValidCurr
     ) {
@@ -748,15 +858,15 @@ export class VideoEnhanceEngine {
       if (span > 0.004 && span < 0.25) {
         enableInterp = 1;
         if (
-          opts.sourceTimelineSec >= slot.prevMediaTime - 0.005 &&
-          opts.sourceTimelineSec <= slot.currMediaTime + 0.005
+          opts.sourceTimelineSec >= slot.prevMediaTime - 0.004 &&
+          opts.sourceTimelineSec <= slot.currMediaTime + 0.004
         ) {
-          // Exact bracketed interpolation between prev and curr frames
+          // Exact bracketed bidirectional optical interpolation between prev and curr frames
           phase = Math.max(0, Math.min(1, (opts.sourceTimelineSec - slot.prevMediaTime) / span));
         } else {
           // Live playback sub-frame phase between decoded frames
           const rawAhead = Math.max(0, opts.sourceTimelineSec - slot.currMediaTime);
-          phase = Math.max(0.15, Math.min(1, 0.5 + (rawAhead / span) * 0.5));
+          phase = Math.max(0.12, Math.min(1, 0.55 + (rawAhead / span) * 0.45));
         }
       }
     }
@@ -768,14 +878,17 @@ export class VideoEnhanceEngine {
     }
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, slot.prevTex ?? this.fallbackTex);
+    gl.bindTexture(gl.TEXTURE_2D, slot?.prevTex ?? this.fallbackTex);
     gl.uniform1i(u.prevTex, 0);
 
     gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, slot.currTex ?? this.fallbackTex);
+    gl.bindTexture(gl.TEXTURE_2D, slot?.currTex ?? this.fallbackTex);
     gl.uniform1i(u.currTex, 1);
 
-    gl.uniform2f(u.texelSize, 1 / Math.max(1, opts.sourceWidth), 1 / Math.max(1, opts.sourceHeight));
+    const safeW = Math.max(1, opts.sourceWidth);
+    const safeH = Math.max(1, opts.sourceHeight);
+    gl.uniform2f(u.texelSize, 1 / safeW, 1 / safeH);
+    gl.uniform2f(u.srcDims, safeW, safeH);
     gl.uniform1f(u.phase, phase);
     gl.uniform1f(u.enableInterp, enableInterp);
     gl.uniform1f(
@@ -854,13 +967,11 @@ export async function probeOptimalExportConfig(params: {
     };
   }
 
-  // Scale bitrate smartly on lower-memory mobile devices so 4K/60fps stays stable without memory pressure
   const adjustedBitrate =
     profile.platform === "mobile" && profile.gpuTier === "compact"
-      ? Math.round(targetBitsPerSecond * 0.72)
+      ? Math.round(targetBitsPerSecond * 0.78)
       : targetBitsPerSecond;
 
-  // Optimal decode speed so mobile hardware decoders never miss frames during high-res export
   const decodeRate =
     profile.platform === "mobile"
       ? height >= 2160 || fps >= 60

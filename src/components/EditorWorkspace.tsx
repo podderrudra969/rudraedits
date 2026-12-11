@@ -866,6 +866,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
         const targetEngineW = Math.max(320, Math.min(W, Math.round(drawW)));
         const targetEngineH = Math.max(180, Math.min(H, Math.round(drawH)));
+        const selectedExport = exportPresetRef.current;
         const sourceTimelineSec = Math.max(0, clip.trimOffsetSec + localTime);
         const enhancedResult = activeEngine?.renderEnhancedSource({
           clipKey: clip.id,
@@ -873,9 +874,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           sourceType: clip.type === "image" ? "image" : "video",
           sourceWidth: srcW,
           sourceHeight: srcH,
-          targetWidth: targetEngineW,
-          targetHeight: targetEngineH,
-          targetFps: isExportCanvas ? exportPresetRef.current.fps : Math.max(settings.fps, 60),
+          canvasWidth: targetEngineW,
+          canvasHeight: targetEngineH,
+          targetQualityWidth: selectedExport.width,
+          targetQualityHeight: selectedExport.height,
+          targetFps: selectedExport.fps,
           sourceTimelineSec,
           declaredFps: clipAsset?.fps,
           grade: g,
@@ -891,14 +894,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             let nextBadge: string | null = null;
             if (enhancedResult && !bypassEdits && autoEnhanceRef.current) {
               const m: ClipEnhancementMetrics = enhancedResult.metrics;
+              const targetLabel = m.targetHeight >= 2160 ? "4K" : `${m.targetHeight}p`;
               if (m.isLowQuality && m.isLowFps) {
-                nextBadge = `AI ${m.targetHeight}p · ${m.targetFps}fps`;
+                nextBadge = `AI ${targetLabel} · ${m.targetFps}fps`;
               } else if (m.isLowFps) {
                 nextBadge = `AI Smooth ${m.targetFps}fps`;
               } else if (m.isLowQuality) {
-                nextBadge = `AI Upscale ${m.targetHeight}p`;
+                nextBadge = `AI Upscale ${targetLabel}`;
               } else {
-                nextBadge = "AI Detail Active";
+                nextBadge = `AI ${targetLabel} · ${m.targetFps}fps`;
               }
             }
             setEnhanceBadge((prev) => (prev === nextBadge ? prev : nextBadge));
@@ -1218,6 +1222,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   // Paused / scrubbing / edit synchronization
   useEffect(() => {
     if (isPlaying || isExporting) return;
+    lastBadgeCheckRef.current = 0;
     const { activeClipWaiting } = syncMediaAtTime(playheadSec, false, playbackRate);
     setIsBuffering(activeClipWaiting);
     renderFrame(playheadSec);
@@ -1228,6 +1233,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     playbackRate,
     previewMode,
     autoEnhance,
+    exportPreset.id,
     roomState.clips,
     roomState.tracks,
     roomState.settings.masterLut,
@@ -1235,10 +1241,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     renderFrame,
   ]);
 
-  // Immediate redraw when previewMode, autoEnhance, or grade changes mid-playback
+  // Immediate redraw when previewMode, autoEnhance, exportPreset, or grade changes mid-playback
   useEffect(() => {
+    lastBadgeCheckRef.current = 0;
     renderFrame(playheadRef.current);
-  }, [previewMode, autoEnhance, roomState.clips, roomState.tracks, roomState.settings.masterLut, renderFrame]);
+  }, [previewMode, autoEnhance, exportPreset.id, roomState.clips, roomState.tracks, roomState.settings.masterLut, renderFrame]);
 
   // Keyboard shortcuts (Space to Play/Pause, B to toggle Before/After, ArrowLeft/Right to step frame)
   useEffect(() => {
@@ -1629,11 +1636,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
-  // Wait monotonically until a playing video element advances to targetSrcTime (no backward keyframe seeks)
+  // Wait monotonically until a playing video element advances to targetSrcTime while ingesting decoded frames
   const waitUntilVideoReaches = (
     vid: HTMLVideoElement,
     targetSrcTime: number,
-    timeoutMs = 800
+    timeoutMs = 800,
+    onTick?: () => void
   ): Promise<void> => {
     return new Promise((resolve) => {
       const clampedTarget =
@@ -1641,7 +1649,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           ? Math.min(targetSrcTime, Math.max(0, vid.duration - 0.04))
           : targetSrcTime;
 
-      if (vid.currentTime >= clampedTarget - 0.006 || vid.ended) {
+      onTick?.();
+      if (vid.currentTime >= clampedTarget - 0.004 || vid.ended) {
         resolve();
         return;
       }
@@ -1655,12 +1664,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         if (rafId) cancelAnimationFrame(rafId);
         vid.removeEventListener("timeupdate", check);
         vid.removeEventListener("ended", finish);
+        onTick?.();
         resolve();
       };
 
       const check = () => {
         if (settled) return;
-        if (vid.currentTime >= clampedTarget - 0.006 || vid.ended || exportCancelledRef.current) {
+        onTick?.();
+        if (vid.currentTime >= clampedTarget - 0.004 || vid.ended || exportCancelledRef.current) {
           finish();
           return;
         }
@@ -1884,14 +1895,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             if (activeVidClip) {
               const vid = videoPoolRef.current.get(activeVidClip.id)?.el;
               if (vid) {
+                const clipAsset = assetsRef.current.find((a) => a.id === activeVidClip.assetId);
+                const srcFps =
+                  exportEnhanceEngineRef.current?.getMeasuredFps(vid, clipAsset?.fps ?? 30) ??
+                  (clipAsset?.fps ?? 30);
+
                 const rawTarget = Math.max(
                   0.01,
                   activeVidClip.trimOffsetSec + (tSec - activeVidClip.startSec)
                 );
                 const hasDuration = Number.isFinite(vid.duration) && vid.duration > 0.1;
-                const targetSrcTime = hasDuration
-                  ? Math.min(rawTarget, Math.max(0, vid.duration - 0.04))
-                  : rawTarget;
+                const maxSafeVidTime = hasDuration ? Math.max(0, vid.duration - 0.04) : rawTarget;
+                const targetSrcTime = Math.min(rawTarget, maxSafeVidTime);
+                // Keep decoder ~1 source frame ahead when boosting low-FPS clips so [prev, curr] always brackets targetSrcTime
+                const lookaheadPad = srcFps < fps - 1.5 ? (1 / Math.max(10, srcFps)) * 0.85 : 0;
+                const desiredDecodeTime = Math.min(targetSrcTime + lookaheadPad, maxSafeVidTime);
 
                 vid.muted = true;
                 if (vid.playbackRate !== codecConfig.decodeRate) {
@@ -1901,17 +1919,30 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 const isNewClip = activeVidClip.id !== prevActiveClipId;
                 const jumpDist = Math.abs(vid.currentTime - targetSrcTime);
 
-                if (isNewClip || jumpDist > 0.55) {
+                if (isNewClip || jumpDist > 0.65) {
                   if (!vid.paused) vid.pause();
                   await waitForVideoReadyAtTime(vid, targetSrcTime, 1500);
                   exportEnhanceEngineRef.current?.resetClipSlot(activeVidClip.id);
-                } else if (vid.currentTime < targetSrcTime - 0.008 && !vid.ended) {
+                  exportEnhanceEngineRef.current?.ingestVideoFrame(
+                    activeVidClip.id,
+                    vid,
+                    vid.currentTime,
+                    srcFps
+                  );
+                } else if (vid.currentTime < desiredDecodeTime - 0.006 && !vid.ended) {
                   if (vid.paused && vid.readyState >= 2) {
                     vid.play().catch(() => {});
                   }
-                  await waitUntilVideoReaches(vid, targetSrcTime, 700);
-                } else if (vid.currentTime > targetSrcTime + 0.035 && !vid.paused) {
-                  // Decoder is slightly ahead: hold cleanly while GPU synthesizes bracketed intermediate frames
+                  await waitUntilVideoReaches(vid, desiredDecodeTime, 750, () => {
+                    exportEnhanceEngineRef.current?.ingestVideoFrame(
+                      activeVidClip.id,
+                      vid,
+                      vid.currentTime,
+                      srcFps
+                    );
+                  });
+                } else if (vid.currentTime > desiredDecodeTime + 0.12 && !vid.paused) {
+                  // Only pause if decoder gets comfortably ahead of our 1-frame lookahead window
                   vid.pause();
                 }
               }
@@ -2512,6 +2543,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   (p) => p.id === e.target.value
                 );
                 if (!nextPreset) return;
+                exportPresetRef.current = nextPreset;
                 setExportPresetId(nextPreset.id);
                 onUpdateSettings({
                   resolution: nextPreset.resolution,
