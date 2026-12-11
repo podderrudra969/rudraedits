@@ -39,7 +39,15 @@ import {
   RotateCcw,
   Loader2,
   X,
+  Zap,
 } from "lucide-react";
+import { Muxer, ArrayBufferTarget } from "webm-muxer";
+import {
+  VideoEnhanceEngine,
+  detectDeviceProfile,
+  probeOptimalExportConfig,
+  type ClipEnhancementMetrics,
+} from "../lib/videoEnhanceEngine";
 import { LiquidGlassThemeSlider } from "@/components/ui/liquid-glass-theme-slider";
 
 interface VideoEditPreset {
@@ -216,6 +224,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<1 | 2>(1);
   const [previewMode, setPreviewMode] = useState<"after" | "before">("after");
+  const [autoEnhance, setAutoEnhance] = useState<boolean>(true);
+  const [enhanceBadge, setEnhanceBadge] = useState<string | null>(null);
   const [isBuffering, setIsBuffering] = useState(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     roomState.clips[0]?.id ?? null
@@ -240,6 +250,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     return match ? match.id : "1080p-30";
   });
 
+  const deviceProfile = useMemo(() => detectDeviceProfile(), []);
+  const previewCanvasDims = useMemo(() => {
+    const w = deviceProfile.platform === "mobile"
+      ? Math.min(1280, deviceProfile.recommendedMaxPreviewWidth)
+      : 1280;
+    const h = Math.round((w * 9) / 16);
+    return { width: w, height: h };
+  }, [deviceProfile]);
+
   const exportPreset = useMemo(
     () =>
       EXPORT_QUALITY_PRESETS.find((p) => p.id === exportPresetId) ??
@@ -249,7 +268,13 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const playheadNeedleRef = useRef<HTMLDivElement>(null);
+  const timecodeDisplayRef = useRef<HTMLDivElement>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const enhanceEngineRef = useRef<VideoEnhanceEngine | null>(null);
+  const exportEnhanceEngineRef = useRef<VideoEnhanceEngine | null>(null);
+  const decodedAudioCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const lastBadgeCheckRef = useRef<number>(0);
   // Pool media elements per clipId so back-to-back, split, or multi-track clips never fight over currentTime
   const videoPoolRef = useRef<
     Map<string, { el: HTMLVideoElement; assetId: string; url: string }>
@@ -285,6 +310,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const settingsRef = useRef(roomState.settings);
   settingsRef.current = roomState.settings;
 
+  const assetsRef = useRef(roomState.assets);
+  assetsRef.current = roomState.assets;
+
+  const pixelsPerSecRef = useRef(pixelsPerSec);
+  pixelsPerSecRef.current = pixelsPerSec;
+
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
@@ -293,6 +324,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   const previewModeRef = useRef(previewMode);
   previewModeRef.current = previewMode;
+
+  const autoEnhanceRef = useRef(autoEnhance);
+  autoEnhanceRef.current = autoEnhance;
 
   const isExportingRef = useRef(isExporting);
   isExportingRef.current = isExporting;
@@ -402,6 +436,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
           vid.src = resolvedUrl;
           vid.load();
+          enhanceEngineRef.current?.trackVideoElement(vid, asset.fps);
           videoPoolRef.current.set(clip.id, {
             el: vid,
             assetId: clip.assetId,
@@ -465,6 +500,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         entry.el.load();
       }
       audioPoolRef.current.clear();
+      enhanceEngineRef.current?.dispose();
+      enhanceEngineRef.current = null;
+      exportEnhanceEngineRef.current?.dispose();
+      exportEnhanceEngineRef.current = null;
+      decodedAudioCacheRef.current.clear();
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
@@ -779,6 +819,20 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         drewAnyVisual = true;
         maxDrawnAlpha = Math.max(maxDrawnAlpha, alpha);
 
+        const assetById = new Map(assetsRef.current.map((a) => [a.id, a]));
+        const clipAsset = assetById.get(clip.assetId);
+        const isExportCanvas = Boolean(targetCanvas);
+        if (isExportCanvas) {
+          if (!exportEnhanceEngineRef.current) {
+            exportEnhanceEngineRef.current = new VideoEnhanceEngine();
+          }
+        } else if (!enhanceEngineRef.current) {
+          enhanceEngineRef.current = new VideoEnhanceEngine();
+        }
+        const activeEngine = isExportCanvas
+          ? exportEnhanceEngineRef.current
+          : enhanceEngineRef.current;
+
         const g = clip.colorGrade;
         const glowVal = bypassEdits ? 0 : g.glow ?? 0;
         const clarityVal = bypassEdits ? 0 : g.clarity ?? 0;
@@ -810,15 +864,66 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         const dx = (W - drawW) / 2;
         const dy = (H - drawH) / 2;
 
+        const targetEngineW = Math.max(320, Math.min(W, Math.round(drawW)));
+        const targetEngineH = Math.max(180, Math.min(H, Math.round(drawH)));
+        const sourceTimelineSec = Math.max(0, clip.trimOffsetSec + localTime);
+        const enhancedResult = activeEngine?.renderEnhancedSource({
+          clipKey: clip.id,
+          sourceEl,
+          sourceType: clip.type === "image" ? "image" : "video",
+          sourceWidth: srcW,
+          sourceHeight: srcH,
+          targetWidth: targetEngineW,
+          targetHeight: targetEngineH,
+          targetFps: isExportCanvas ? exportPresetRef.current.fps : Math.max(settings.fps, 60),
+          sourceTimelineSec,
+          declaredFps: clipAsset?.fps,
+          grade: g,
+          autoEnhanceEnabled: autoEnhanceRef.current,
+          bypassAllEdits: bypassEdits,
+          isExportMode: isExportCanvas,
+        }) ?? null;
+
+        if (!isExportCanvas && clip.trackId === "track-v1") {
+          const nowTs = performance.now();
+          if (nowTs - lastBadgeCheckRef.current > 350) {
+            lastBadgeCheckRef.current = nowTs;
+            let nextBadge: string | null = null;
+            if (enhancedResult && !bypassEdits && autoEnhanceRef.current) {
+              const m: ClipEnhancementMetrics = enhancedResult.metrics;
+              if (m.isLowQuality && m.isLowFps) {
+                nextBadge = `AI ${m.targetHeight}p · ${m.targetFps}fps`;
+              } else if (m.isLowFps) {
+                nextBadge = `AI Smooth ${m.targetFps}fps`;
+              } else if (m.isLowQuality) {
+                nextBadge = `AI Upscale ${m.targetHeight}p`;
+              } else {
+                nextBadge = "AI Detail Active";
+              }
+            }
+            setEnhanceBadge((prev) => (prev === nextBadge ? prev : nextBadge));
+          }
+        }
+
+        const paintSource: CanvasImageSource = enhancedResult ? enhancedResult.canvas : sourceEl;
+
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%) ${lutFilter}`.trim();
-        ctx.drawImage(sourceEl, dx, dy, drawW, drawH);
-        ctx.filter = "none";
+        if (enhancedResult) {
+          ctx.filter = lutFilter || "none";
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(enhancedResult.canvas, dx, dy, drawW, drawH);
+          ctx.filter = "none";
+        } else {
+          ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%) ${lutFilter}`.trim();
+          ctx.drawImage(sourceEl, dx, dy, drawW, drawH);
+          ctx.filter = "none";
+        }
 
         if (!bypassEdits) {
-          // Quality Enhancement / Clarity crisp micro-contrast pass (fast 480x270 buffer)
-          if (clarityVal > 0) {
+          // Canvas2D Clarity fallback only when WebGL enhance shader was unavailable
+          if (clarityVal > 0 && !enhancedResult) {
             if (!clarityCanvasRef.current) {
               const cc = document.createElement("canvas");
               cc.width = 480;
@@ -833,7 +938,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               cCtx.clearRect(0, 0, cw, ch);
               cCtx.filter = `contrast(${118 + clarityVal * 0.45}%) brightness(102%) saturate(${102 + clarityVal * 0.12}%)`;
               cCtx.drawImage(
-                sourceEl,
+                paintSource,
                 (dx / W) * cw,
                 (dy / H) * ch,
                 (drawW / W) * cw,
@@ -865,7 +970,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               const blurPx = 2.5 + (glowVal / 100) * 6;
               gCtx.filter = `blur(${blurPx.toFixed(1)}px) brightness(${125 + glowVal * 0.45}%) contrast(135%) saturate(120%)`;
               gCtx.drawImage(
-                sourceEl,
+                paintSource,
                 (dx / W) * gw,
                 (dy / H) * gh,
                 (drawW / W) * gw,
@@ -1083,7 +1188,18 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       playheadRef.current = nextTime;
       renderFrame(nextTime);
 
-      if (now - lastUiUpdate > 30) {
+      // Update playhead needle & timecode readout directly via DOM at full 60fps without heavy React re-renders
+      if (playheadNeedleRef.current) {
+        playheadNeedleRef.current.style.left = `${nextTime * pixelsPerSecRef.current}px`;
+      }
+      if (timecodeDisplayRef.current) {
+        timecodeDisplayRef.current.textContent = formatTimecode(
+          nextTime,
+          settingsRef.current.fps
+        );
+      }
+
+      if (now - lastUiUpdate > 120) {
         lastUiUpdate = now;
         setPlayheadSec(nextTime);
         emitPresenceRef.current(nextTime, true, selectedClipTrackRef.current);
@@ -1111,6 +1227,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     isExporting,
     playbackRate,
     previewMode,
+    autoEnhance,
     roomState.clips,
     roomState.tracks,
     roomState.settings.masterLut,
@@ -1118,10 +1235,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     renderFrame,
   ]);
 
-  // Immediate redraw when previewMode or grade changes mid-playback
+  // Immediate redraw when previewMode, autoEnhance, or grade changes mid-playback
   useEffect(() => {
     renderFrame(playheadRef.current);
-  }, [previewMode, roomState.clips, roomState.tracks, roomState.settings.masterLut, renderFrame]);
+  }, [previewMode, autoEnhance, roomState.clips, roomState.tracks, roomState.settings.masterLut, renderFrame]);
 
   // Keyboard shortcuts (Space to Play/Pause, B to toggle Before/After, ArrowLeft/Right to step frame)
   useEffect(() => {
@@ -1424,7 +1541,140 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     return { ctx, speakerGain, exportGain };
   };
 
-  // Buffer-free, native-quality WebM Export with full audio muxing
+  // Render all unmuted timeline audio tracks offline at 48kHz stereo for frame-locked audio muxing
+  const renderTimelineAudioBuffer = async (exportEnd: number): Promise<AudioBuffer | null> => {
+    const tracks = tracksRef.current;
+    const clips = clipsRef.current;
+    const assetById = new Map(assetsRef.current.map((a) => [a.id, a]));
+    const trackById = new Map(tracks.map((t) => [t.id, t]));
+    const audioTrackMuted = tracks.find((t) => t.kind === "audio")?.muted ?? false;
+
+    const audioClips = clips.filter((clip) => {
+      if (clip.type !== "video" && clip.type !== "audio") return false;
+      const track = trackById.get(clip.trackId);
+      if (track?.muted) return false;
+      if (clip.type === "audio" && audioTrackMuted) return false;
+      return clip.startSec < exportEnd && clip.durationSec > 0.02;
+    });
+
+    if (audioClips.length === 0) return null;
+
+    const OfflineCtx =
+      window.OfflineAudioContext ||
+      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+        .webkitOfflineAudioContext;
+    if (!OfflineCtx) return null;
+
+    const sampleRate = 48000;
+    const totalSamples = Math.max(1, Math.ceil(exportEnd * sampleRate));
+    const offlineCtx = new OfflineCtx(2, totalSamples, sampleRate);
+
+    let scheduledCount = 0;
+    for (const clip of audioClips) {
+      const asset = assetById.get(clip.assetId);
+      if (!asset) continue;
+
+      let decoded = decodedAudioCacheRef.current.get(asset.id) ?? null;
+      if (!decoded) {
+        try {
+          const resp = await fetch(mediaUrl(asset.url));
+          if (!resp.ok) continue;
+          const arrayBuf = await resp.arrayBuffer();
+          decoded = await offlineCtx.decodeAudioData(arrayBuf.slice(0));
+          decodedAudioCacheRef.current.set(asset.id, decoded);
+        } catch {
+          // Asset may have no audio stream (silent video)
+          continue;
+        }
+      }
+
+      if (!decoded || decoded.duration <= 0.02) continue;
+
+      const trimOffset = Math.max(
+        0,
+        Math.min(clip.trimOffsetSec, Math.max(0, decoded.duration - 0.03))
+      );
+      const maxAvail = Math.max(0, decoded.duration - trimOffset);
+      const playDur = Math.min(clip.durationSec, maxAvail, Math.max(0, exportEnd - clip.startSec));
+      if (playDur <= 0.02) continue;
+
+      const src = offlineCtx.createBufferSource();
+      src.buffer = decoded;
+      const gain = offlineCtx.createGain();
+      gain.gain.setValueAtTime(1, clip.startSec);
+
+      if (clip.fadeInSec > 0.01) {
+        const fiEnd = clip.startSec + Math.min(clip.fadeInSec, playDur * 0.5);
+        gain.gain.setValueAtTime(0.001, clip.startSec);
+        gain.gain.linearRampToValueAtTime(1, fiEnd);
+      }
+      if (clip.fadeOutSec > 0.01) {
+        const foDur = Math.min(clip.fadeOutSec, playDur * 0.5);
+        const foStart = Math.max(clip.startSec, clip.startSec + playDur - foDur);
+        gain.gain.setValueAtTime(1, foStart);
+        gain.gain.linearRampToValueAtTime(0.001, clip.startSec + playDur);
+      }
+
+      src.connect(gain);
+      gain.connect(offlineCtx.destination);
+      src.start(clip.startSec, trimOffset, playDur);
+      scheduledCount += 1;
+    }
+
+    if (scheduledCount === 0) return null;
+    try {
+      return await offlineCtx.startRendering();
+    } catch {
+      return null;
+    }
+  };
+
+  // Wait monotonically until a playing video element advances to targetSrcTime (no backward keyframe seeks)
+  const waitUntilVideoReaches = (
+    vid: HTMLVideoElement,
+    targetSrcTime: number,
+    timeoutMs = 800
+  ): Promise<void> => {
+    return new Promise((resolve) => {
+      const clampedTarget =
+        Number.isFinite(vid.duration) && vid.duration > 0.08
+          ? Math.min(targetSrcTime, Math.max(0, vid.duration - 0.04))
+          : targetSrcTime;
+
+      if (vid.currentTime >= clampedTarget - 0.006 || vid.ended) {
+        resolve();
+        return;
+      }
+
+      let settled = false;
+      let rafId = 0;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (rafId) cancelAnimationFrame(rafId);
+        vid.removeEventListener("timeupdate", check);
+        vid.removeEventListener("ended", finish);
+        resolve();
+      };
+
+      const check = () => {
+        if (settled) return;
+        if (vid.currentTime >= clampedTarget - 0.006 || vid.ended || exportCancelledRef.current) {
+          finish();
+          return;
+        }
+        rafId = requestAnimationFrame(check);
+      };
+
+      const timer = setTimeout(finish, timeoutMs);
+      vid.addEventListener("timeupdate", check);
+      vid.addEventListener("ended", finish);
+      rafId = requestAnimationFrame(check);
+    });
+  };
+
+  // Hardware-optimized, deterministic-FPS WebCodecs export with GPU Super-Res + Frame Interpolation + Offline Audio
   const handleExportMaster = async () => {
     const previewCanvas = canvasRef.current;
     if (!previewCanvas || isExporting) return;
@@ -1445,74 +1695,52 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     hasLastFrameRef.current = false;
     hasExportLastFrameRef.current = false;
 
-    const audioGraph = ensureAudioGraph();
-    let exportDest: MediaStreamAudioDestinationNode | null = null;
-    if (audioGraph) {
-      audioGraph.speakerGain.gain.setValueAtTime(0, audioGraph.ctx.currentTime);
-      audioGraph.speakerGain.gain.value = 0;
-      if (audioGraph.ctx.state === "suspended") {
-        try {
-          await audioGraph.ctx.resume();
-        } catch {
-          // ignore
-        }
-      }
-      exportDest = audioGraph.ctx.createMediaStreamDestination();
-      audioGraph.exportGain.connect(exportDest);
+    if (!exportEnhanceEngineRef.current) {
+      exportEnhanceEngineRef.current = new VideoEnhanceEngine();
+    } else {
+      exportEnhanceEngineRef.current.clearAllSlots();
     }
 
+    let exportCanvas: HTMLCanvasElement | null = null;
     let stream: MediaStream | null = null;
     let recorder: MediaRecorder | null = null;
-    let exportCanvas: HTMLCanvasElement | null = null;
+    let exportDest: MediaStreamAudioDestinationNode | null = null;
+    let audioGraph: ReturnType<typeof ensureAudioGraph> = null;
+    let videoEncoder: VideoEncoder | null = null;
+    let audioEncoder: AudioEncoder | null = null;
+
+    const triggerBlobDownload = (blob: Blob) => {
+      const qualitySlug = chosenPreset.shortLabel.toLowerCase().replace(/\s+/g, "-");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.style.display = "none";
+      a.href = url;
+      a.download = `${settingsRef.current.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")}-${qualitySlug}-enhanced.webm`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    };
 
     try {
-      // Pause all media and pre-decode ALL video & audio clips at their starting trimOffset BEFORE recording begins
-      syncMediaAtTime(0, false, 1, true);
-      const initialWaiters: Promise<void>[] = [];
-      for (const clip of clipsRef.current) {
-        const targetStart = Math.max(0.01, clip.trimOffsetSec);
-        if (clip.type === "video") {
-          const vid = videoPoolRef.current.get(clip.id)?.el;
-          if (vid) initialWaiters.push(waitForVideoReadyAtTime(vid, targetStart, 4500));
-        } else if (clip.type === "audio") {
-          const aud = audioPoolRef.current.get(clip.id)?.el;
-          if (aud && aud.readyState < 2) {
-            initialWaiters.push(
-              new Promise<void>((resolve) => {
-                const timer = setTimeout(resolve, 2500);
-                const done = () => {
-                  clearTimeout(timer);
-                  aud.removeEventListener("canplay", done);
-                  resolve();
-                };
-                aud.addEventListener("canplay", done);
-              })
-            );
-          }
-        }
-      }
-      await Promise.all(initialWaiters);
-
-      const fps = chosenPreset.fps;
-      const frameWaitMs = Math.max(14, Math.floor(1000 / fps));
-
       exportCanvas = document.createElement("canvas");
       exportCanvas.width = chosenPreset.width;
       exportCanvas.height = chosenPreset.height;
       exportCanvas.style.cssText =
         "position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none;";
       document.body.appendChild(exportCanvas);
-      // Warm 2D context with willReadFrequently for reliable captureStream ticks in headless/desktop Chromium
       exportCanvas.getContext("2d", {
         alpha: false,
         willReadFrequently: true,
       });
 
       const previewCtx = previewCanvas.getContext("2d", { alpha: false });
-      const paintExportFrame = (tSec: number) => {
+      const paintExportFrame = (tSec: number, updatePreview = true) => {
         if (!exportCanvas) return;
         renderFrame(tSec, true, exportCanvas);
-        if (previewCtx) {
+        if (updatePreview && previewCtx) {
           previewCtx.drawImage(
             exportCanvas,
             0,
@@ -1523,185 +1751,459 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         }
       };
 
-      paintExportFrame(0);
-      const videoStream = exportCanvas.captureStream(fps);
-      const captureTrack = videoStream.getVideoTracks()[0] as
-        | (MediaStreamTrack & { requestFrame?: () => void })
-        | undefined;
-      const audioTracks = exportDest ? exportDest.stream.getAudioTracks() : [];
-      stream = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
+      // Pre-decode all clips cleanly at starting trim offsets
+      syncMediaAtTime(0, false, 1, true);
+      const initialWaiters: Promise<void>[] = [];
+      for (const clip of clipsRef.current) {
+        const targetStart = Math.max(0.01, clip.trimOffsetSec);
+        if (clip.type === "video") {
+          const vid = videoPoolRef.current.get(clip.id)?.el;
+          if (vid) {
+            exportEnhanceEngineRef.current?.trackVideoElement(vid);
+            initialWaiters.push(waitForVideoReadyAtTime(vid, targetStart, 4000));
+          }
+        }
+      }
+      await Promise.all(initialWaiters);
 
-      const hasAudioTrack = audioTracks.length > 0;
-      const candidates = hasAudioTrack
-        ? [
-            "video/webm;codecs=vp8,opus",
-            "video/webm",
-            "video/webm;codecs=vp9,opus",
-            "video/webm;codecs=vp8",
-          ]
-        : [
-            "video/webm;codecs=vp8",
-            "video/webm",
-            "video/webm;codecs=vp9",
-          ];
-      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m));
+      // Probe local device hardware capabilities + check WebCodecs (VideoEncoder + Opus AudioEncoder)
+      const [codecConfig, mixedAudioBuffer] = await Promise.all([
+        probeOptimalExportConfig({
+          width: chosenPreset.width,
+          height: chosenPreset.height,
+          fps: chosenPreset.fps,
+          targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
+          profile: deviceProfile,
+        }),
+        renderTimelineAudioBuffer(exportEnd),
+      ]);
 
-      try {
-        recorder = mimeType
-          ? new MediaRecorder(stream, {
-              mimeType,
-              videoBitsPerSecond: chosenPreset.videoBitsPerSecond,
-              audioBitsPerSecond: hasAudioTrack ? 128_000 : undefined,
-            })
-          : new MediaRecorder(stream, {
-              videoBitsPerSecond: chosenPreset.videoBitsPerSecond,
-            });
-      } catch {
+      let canEncodeAudio = false;
+      if (codecConfig.supported && mixedAudioBuffer && typeof AudioEncoder !== "undefined") {
         try {
+          const audCheck = await AudioEncoder.isConfigSupported({
+            codec: "opus",
+            sampleRate: 48000,
+            numberOfChannels: 2,
+            bitrate: 128_000,
+          });
+          canEncodeAudio = Boolean(audCheck.supported);
+        } catch {
+          canEncodeAudio = false;
+        }
+      }
+
+      let webCodecsSucceeded = false;
+
+      if (codecConfig.supported && !exportCancelledRef.current) {
+        try {
+          const target = new ArrayBufferTarget();
+          const muxer = new Muxer({
+            target,
+            video: {
+              codec: codecConfig.muxerVideoCodec,
+              width: chosenPreset.width,
+              height: chosenPreset.height,
+              frameRate: chosenPreset.fps,
+            },
+            audio: canEncodeAudio
+              ? {
+                  codec: "A_OPUS",
+                  numberOfChannels: 2,
+                  sampleRate: 48000,
+                }
+              : undefined,
+            firstTimestampBehavior: "offset",
+          });
+
+          let encoderError = false;
+          videoEncoder = new VideoEncoder({
+            output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+            error: () => {
+              encoderError = true;
+            },
+          });
+
+          videoEncoder.configure({
+            codec: codecConfig.videoCodec,
+            width: chosenPreset.width,
+            height: chosenPreset.height,
+            bitrate: codecConfig.videoBitsPerSecond,
+            framerate: chosenPreset.fps,
+            latencyMode: "quality",
+            hardwareAcceleration: codecConfig.hardwareAccelerated
+              ? "prefer-hardware"
+              : "no-preference",
+          });
+
+          if (canEncodeAudio) {
+            audioEncoder = new AudioEncoder({
+              output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+              error: () => {
+                encoderError = true;
+              },
+            });
+            audioEncoder.configure({
+              codec: "opus",
+              sampleRate: 48000,
+              numberOfChannels: 2,
+              bitrate: 128_000,
+            });
+          }
+
+          const fps = chosenPreset.fps;
+          const totalFrames = Math.max(1, Math.ceil(exportEnd * fps));
+          const frameStepSec = 1 / fps;
+          const frameDurationUs = Math.round(frameStepSec * 1_000_000);
+          const keyframeInterval = fps * 2;
+          const previewModulo = deviceProfile.platform === "mobile" ? 3 : 1;
+
+          const trackById = new Map(tracksRef.current.map((t) => [t.id, t]));
+          let prevActiveClipId: string | null = null;
+          let lastUiTs = performance.now();
+
+          for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+            if (exportCancelledRef.current || encoderError) break;
+
+            const tSec = Math.min(exportEnd, frameIdx * frameStepSec);
+            const activeVidClip = clipsRef.current.find((c) => {
+              if (c.type !== "video") return false;
+              const tr = trackById.get(c.trackId);
+              if (!tr || tr.muted) return false;
+              return tSec >= c.startSec && tSec < c.startSec + c.durationSec;
+            });
+
+            // Keep inactive video elements paused so decoder bandwidth stays 100% on active clip
+            for (const clip of clipsRef.current) {
+              if (clip.type === "video" && clip.id !== activeVidClip?.id) {
+                const v = videoPoolRef.current.get(clip.id)?.el;
+                if (v && !v.paused) v.pause();
+              }
+            }
+
+            if (activeVidClip) {
+              const vid = videoPoolRef.current.get(activeVidClip.id)?.el;
+              if (vid) {
+                const rawTarget = Math.max(
+                  0.01,
+                  activeVidClip.trimOffsetSec + (tSec - activeVidClip.startSec)
+                );
+                const hasDuration = Number.isFinite(vid.duration) && vid.duration > 0.1;
+                const targetSrcTime = hasDuration
+                  ? Math.min(rawTarget, Math.max(0, vid.duration - 0.04))
+                  : rawTarget;
+
+                vid.muted = true;
+                if (vid.playbackRate !== codecConfig.decodeRate) {
+                  vid.playbackRate = codecConfig.decodeRate;
+                }
+
+                const isNewClip = activeVidClip.id !== prevActiveClipId;
+                const jumpDist = Math.abs(vid.currentTime - targetSrcTime);
+
+                if (isNewClip || jumpDist > 0.55) {
+                  if (!vid.paused) vid.pause();
+                  await waitForVideoReadyAtTime(vid, targetSrcTime, 1500);
+                  exportEnhanceEngineRef.current?.resetClipSlot(activeVidClip.id);
+                } else if (vid.currentTime < targetSrcTime - 0.008 && !vid.ended) {
+                  if (vid.paused && vid.readyState >= 2) {
+                    vid.play().catch(() => {});
+                  }
+                  await waitUntilVideoReaches(vid, targetSrcTime, 700);
+                } else if (vid.currentTime > targetSrcTime + 0.035 && !vid.paused) {
+                  // Decoder is slightly ahead: hold cleanly while GPU synthesizes bracketed intermediate frames
+                  vid.pause();
+                }
+              }
+            }
+            prevActiveClipId = activeVidClip?.id ?? null;
+
+            paintExportFrame(tSec, frameIdx % previewModulo === 0 || frameIdx === totalFrames - 1);
+
+            // Prevent GPU memory spikes by draining encoder queue smoothly
+            while (
+              videoEncoder.encodeQueueSize >= 5 &&
+              !exportCancelledRef.current &&
+              !encoderError
+            ) {
+              await new Promise((r) => setTimeout(r, 8));
+            }
+            if (exportCancelledRef.current || encoderError) break;
+
+            const vf = new VideoFrame(exportCanvas, {
+              timestamp: Math.round(tSec * 1_000_000),
+              duration: frameDurationUs,
+            });
+            videoEncoder.encode(vf, {
+              keyFrame: frameIdx % keyframeInterval === 0,
+            });
+            vf.close();
+
+            const now = performance.now();
+            if (now - lastUiTs > 75 || frameIdx === totalFrames - 1) {
+              lastUiTs = now;
+              playheadRef.current = tSec;
+              if (playheadNeedleRef.current) {
+                playheadNeedleRef.current.style.left = `${tSec * pixelsPerSecRef.current}px`;
+              }
+              setExportProgress(Math.min(96, Math.round(((frameIdx + 1) / totalFrames) * 95)));
+              await new Promise((r) => setTimeout(r, 0));
+            }
+          }
+
+          // Pause all clips after video frame loop finishes
+          for (const entry of videoPoolRef.current.values()) {
+            if (!entry.el.paused) entry.el.pause();
+          }
+
+          if (!exportCancelledRef.current && !encoderError) {
+            await videoEncoder.flush();
+
+            // Encode mixed 48kHz stereo audio buffer in 20ms (960-sample) Opus frames
+            if (audioEncoder && mixedAudioBuffer) {
+              const ch0 = mixedAudioBuffer.getChannelData(0);
+              const ch1 =
+                mixedAudioBuffer.numberOfChannels > 1
+                  ? mixedAudioBuffer.getChannelData(1)
+                  : ch0;
+              const chunkFrames = 960;
+              const totalAudioFrames = mixedAudioBuffer.length;
+
+              for (let sampleOffset = 0; sampleOffset < totalAudioFrames; sampleOffset += chunkFrames) {
+                if (exportCancelledRef.current || encoderError) break;
+                const count = Math.min(chunkFrames, totalAudioFrames - sampleOffset);
+                const planar = new Float32Array(count * 2);
+                planar.set(ch0.subarray(sampleOffset, sampleOffset + count), 0);
+                planar.set(ch1.subarray(sampleOffset, sampleOffset + count), count);
+
+                const audioData = new AudioData({
+                  format: "f32-planar",
+                  sampleRate: 48000,
+                  numberOfFrames: count,
+                  numberOfChannels: 2,
+                  timestamp: Math.round((sampleOffset / 48000) * 1_000_000),
+                  data: planar,
+                });
+                audioEncoder.encode(audioData);
+                audioData.close();
+
+                if (audioEncoder.encodeQueueSize >= 16) {
+                  await new Promise((r) => setTimeout(r, 4));
+                }
+              }
+              if (!exportCancelledRef.current && !encoderError) {
+                await audioEncoder.flush();
+              }
+            }
+
+            if (!exportCancelledRef.current && !encoderError) {
+              muxer.finalize();
+              setExportProgress(100);
+              const outBlob = new Blob([target.buffer], { type: "video/webm" });
+              if (outBlob.size > 0) {
+                triggerBlobDownload(outBlob);
+                webCodecsSucceeded = true;
+              }
+            }
+          }
+        } catch {
+          webCodecsSucceeded = false;
+        } finally {
+          try {
+            if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
+          } catch {
+            // ignore
+          }
+          try {
+            if (audioEncoder && audioEncoder.state !== "closed") audioEncoder.close();
+          } catch {
+            // ignore
+          }
+          videoEncoder = null;
+          audioEncoder = null;
+        }
+      }
+
+      // Universal GPU-enhanced MediaRecorder fallback (runs if browser lacks WebCodecs or codec refused)
+      if (!webCodecsSucceeded && !exportCancelledRef.current) {
+        audioGraph = ensureAudioGraph();
+        if (audioGraph) {
+          audioGraph.speakerGain.gain.setValueAtTime(0, audioGraph.ctx.currentTime);
+          audioGraph.speakerGain.gain.value = 0;
+          if (audioGraph.ctx.state === "suspended") {
+            try {
+              await audioGraph.ctx.resume();
+            } catch {
+              // ignore
+            }
+          }
+          exportDest = audioGraph.ctx.createMediaStreamDestination();
+          audioGraph.exportGain.connect(exportDest);
+        }
+
+        const fps = chosenPreset.fps;
+        const frameWaitMs = Math.max(14, Math.floor(1000 / fps));
+
+        syncMediaAtTime(0, false, 1, true);
+        exportEnhanceEngineRef.current?.clearAllSlots();
+        paintExportFrame(0, true);
+
+        const videoStream = exportCanvas.captureStream(fps);
+        const captureTrack = videoStream.getVideoTracks()[0] as
+          | (MediaStreamTrack & { requestFrame?: () => void })
+          | undefined;
+        const audioTracks = exportDest ? exportDest.stream.getAudioTracks() : [];
+        stream = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
+
+        const hasAudioTrack = audioTracks.length > 0;
+        const candidates = hasAudioTrack
+          ? ["video/webm;codecs=vp8,opus", "video/webm", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8"]
+          : ["video/webm;codecs=vp8", "video/webm", "video/webm;codecs=vp9"];
+        const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m));
+
+        try {
+          recorder = mimeType
+            ? new MediaRecorder(stream, {
+                mimeType,
+                videoBitsPerSecond: chosenPreset.videoBitsPerSecond,
+                audioBitsPerSecond: hasAudioTrack ? 128_000 : undefined,
+              })
+            : new MediaRecorder(stream, {
+                videoBitsPerSecond: chosenPreset.videoBitsPerSecond,
+              });
+        } catch {
           recorder = mimeType
             ? new MediaRecorder(stream, { mimeType })
             : new MediaRecorder(stream);
-        } catch {
-          recorder = new MediaRecorder(stream);
         }
-      }
-      const chunks: BlobPart[] = [];
 
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
-      const qualitySlug = chosenPreset.shortLabel.toLowerCase().replace(/\s+/g, "-");
-      const finished = new Promise<void>((resolve) => {
-        if (!recorder) {
-          resolve();
-          return;
-        }
-        recorder.onstop = () => {
-          if (!exportCancelledRef.current && chunks.length > 0) {
-            const blob = new Blob(chunks, { type: "video/webm" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.style.display = "none";
-            a.href = url;
-            a.download = `${settingsRef.current.title
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")}-${qualitySlug}-edited.webm`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1500);
-          }
-          resolve();
+        const chunks: BlobPart[] = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
         };
-      });
 
-      recorder.start(250);
-      captureTrack?.requestFrame?.();
-      syncMediaAtTime(0, true, 1, true);
-
-      // Clock-locked export loop: advances synchronized with the actively playing video element so frames & audio stay in sync
-      let exportTime = 0;
-      let lastLoopTs = performance.now();
-      let cutWaitStartTs = 0;
-      let lastUiUpdate = 0;
-
-      while (exportTime < exportEnd && !exportCancelledRef.current) {
-        await new Promise<void>((resolve) => {
-          const stepStart = performance.now();
-          const targetDelay = chosenPreset.fps <= 30 ? frameWaitMs - 2 : 0;
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
+        const finished = new Promise<void>((resolve) => {
+          if (!recorder) {
+            resolve();
+            return;
+          }
+          recorder.onstop = () => {
+            if (!exportCancelledRef.current && chunks.length > 0) {
+              triggerBlobDownload(new Blob(chunks, { type: "video/webm" }));
+            }
             resolve();
           };
-          const waitNextTick = () => {
-            const timerId = setTimeout(finish, frameWaitMs);
-            requestAnimationFrame(() => {
-              clearTimeout(timerId);
-              if (performance.now() - stepStart >= targetDelay) {
-                finish();
+        });
+
+        recorder.start(250);
+        captureTrack?.requestFrame?.();
+        syncMediaAtTime(0, true, 1, true);
+
+        let exportTime = 0;
+        let lastLoopTs = performance.now();
+        let cutWaitStartTs = 0;
+        let lastUiUpdate = 0;
+
+        while (exportTime < exportEnd && !exportCancelledRef.current) {
+          await new Promise<void>((resolve) => {
+            const stepStart = performance.now();
+            const targetDelay = fps <= 30 ? frameWaitMs - 2 : 0;
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            const waitNextTick = () => {
+              const timerId = setTimeout(finish, frameWaitMs);
+              requestAnimationFrame(() => {
+                clearTimeout(timerId);
+                if (performance.now() - stepStart >= targetDelay) {
+                  finish();
+                } else {
+                  waitNextTick();
+                }
+              });
+            };
+            waitNextTick();
+          });
+          if (exportCancelledRef.current) break;
+
+          const now = performance.now();
+          const dt = Math.min(0.1, (now - lastLoopTs) / 1000);
+          lastLoopTs = now;
+
+          const { activeClipWaiting } = syncMediaAtTime(exportTime, true, 1, true);
+          const trackById = new Map(tracksRef.current.map((t) => [t.id, t]));
+          const activeVidClip = clipsRef.current.find((c) => {
+            if (c.type !== "video") return false;
+            const tr = trackById.get(c.trackId);
+            if (!tr || tr.muted) return false;
+            return exportTime >= c.startSec && exportTime < c.startSec + c.durationSec;
+          });
+          const activeVid = activeVidClip
+            ? videoPoolRef.current.get(activeVidClip.id)?.el
+            : undefined;
+
+          if (activeVidClip && activeVid) {
+            const isReadyPlaying =
+              !activeVid.paused &&
+              !activeVid.seeking &&
+              !activeVid.ended &&
+              activeVid.readyState >= 2;
+            if (isReadyPlaying) {
+              cutWaitStartTs = 0;
+              const vidTimelineSec =
+                activeVidClip.startSec +
+                (activeVid.currentTime - activeVidClip.trimOffsetSec);
+              const clipEnd = activeVidClip.startSec + activeVidClip.durationSec;
+              if (vidTimelineSec >= clipEnd - 0.025) {
+                exportTime = Math.max(exportTime + dt, clipEnd + 0.005);
               } else {
-                waitNextTick();
+                exportTime = Math.max(
+                  exportTime,
+                  Math.min(clipEnd, Math.max(vidTimelineSec, exportTime + dt * 0.2))
+                );
               }
-            });
-          };
-          waitNextTick();
-        });
-        if (exportCancelledRef.current) break;
-
-        const now = performance.now();
-        const dt = Math.min(0.1, (now - lastLoopTs) / 1000);
-        lastLoopTs = now;
-
-        const { activeClipWaiting } = syncMediaAtTime(exportTime, true, 1, true);
-        const trackById = new Map(tracksRef.current.map((t) => [t.id, t]));
-        const activeVidClip = clipsRef.current.find((c) => {
-          if (c.type !== "video") return false;
-          const tr = trackById.get(c.trackId);
-          if (!tr || tr.muted) return false;
-          return exportTime >= c.startSec && exportTime < c.startSec + c.durationSec;
-        });
-        const activeVid = activeVidClip
-          ? videoPoolRef.current.get(activeVidClip.id)?.el
-          : undefined;
-
-        if (activeVidClip && activeVid) {
-          const isReadyPlaying =
-            !activeVid.paused &&
-            !activeVid.seeking &&
-            !activeVid.ended &&
-            activeVid.readyState >= 2;
-          if (isReadyPlaying) {
-            cutWaitStartTs = 0;
-            const vidTimelineSec =
-              activeVidClip.startSec +
-              (activeVid.currentTime - activeVidClip.trimOffsetSec);
-            const clipEnd = activeVidClip.startSec + activeVidClip.durationSec;
-            if (vidTimelineSec >= clipEnd - 0.025) {
-              exportTime = Math.max(exportTime + dt, clipEnd + 0.005);
             } else {
-              exportTime = Math.max(
-                exportTime,
-                Math.min(clipEnd, Math.max(vidTimelineSec, exportTime + dt * 0.2))
-              );
+              if (cutWaitStartTs === 0) cutWaitStartTs = now;
+              if (
+                activeVid.ended ||
+                (!activeClipWaiting && now - cutWaitStartTs > 250) ||
+                now - cutWaitStartTs > 2000
+              ) {
+                exportTime = Math.min(exportEnd, exportTime + dt);
+              }
             }
           } else {
-            // Brief wait (<2s) for cut transition decode before advancing clock so frames never freeze
-            if (cutWaitStartTs === 0) cutWaitStartTs = now;
-            if (activeVid.ended || (!activeClipWaiting && now - cutWaitStartTs > 250) || now - cutWaitStartTs > 2000) {
-              exportTime = Math.min(exportEnd, exportTime + dt);
-            }
+            cutWaitStartTs = 0;
+            exportTime = Math.min(exportEnd, exportTime + dt);
           }
-        } else {
-          cutWaitStartTs = 0;
-          exportTime = Math.min(exportEnd, exportTime + dt);
+
+          paintExportFrame(exportTime, true);
+          captureTrack?.requestFrame?.();
+          playheadRef.current = exportTime;
+
+          if (now - lastUiUpdate > 60) {
+            lastUiUpdate = now;
+            setPlayheadSec(exportTime);
+            setExportProgress(Math.min(99, Math.round((exportTime / exportEnd) * 100)));
+          }
         }
 
-        paintExportFrame(exportTime);
-        captureTrack?.requestFrame?.();
-        playheadRef.current = exportTime;
-
-        if (now - lastUiUpdate > 60) {
-          lastUiUpdate = now;
-          setPlayheadSec(exportTime);
-          setExportProgress(Math.min(99, Math.round((exportTime / exportEnd) * 100)));
+        if (!exportCancelledRef.current) {
+          paintExportFrame(Math.max(0, exportEnd - 0.01), true);
+          captureTrack?.requestFrame?.();
+          setExportProgress(100);
         }
-      }
 
-      if (!exportCancelledRef.current) {
-        paintExportFrame(Math.max(0, exportEnd - 0.01));
-        captureTrack?.requestFrame?.();
-        setExportProgress(100);
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+        await finished;
       }
-
-      if (recorder.state !== "inactive") {
-        recorder.stop();
-      }
-      await finished;
     } catch {
-      // ignore unsupported MediaRecorder environments
+      // ignore unexpected export failures cleanly
     } finally {
       if (stream) {
         for (const t of stream.getTracks()) t.stop();
@@ -1720,10 +2222,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       if (exportCanvas) {
         exportCanvas.remove();
       }
-      const hiddenExports = document.querySelectorAll(
-        'canvas[style*="-9999px"]'
-      );
+      const hiddenExports = document.querySelectorAll('canvas[style*="-9999px"]');
       hiddenExports.forEach((el) => el.remove());
+      exportEnhanceEngineRef.current?.clearAllSlots();
       exportLastFrameCanvasRef.current = null;
       hasExportLastFrameRef.current = false;
       hasLastFrameRef.current = false;
@@ -2037,7 +2538,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 title="Cancel export"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Rendering {exportProgress}%</span>
+                <span>Rendering {exportPreset.shortLabel} {exportProgress}%</span>
                 <X className="h-3.5 w-3.5 ml-0.5" />
               </button>
             ) : (
@@ -2164,7 +2665,25 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoEnhance((v) => !v)}
+                title="Local GPU Super-Resolution & Optical Motion Frame Boost for low-res or low-FPS footage (applied to playback & export)"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  autoEnhance && previewMode === "after"
+                    ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Zap className="h-3 w-3" />
+                <span>
+                  {autoEnhance
+                    ? enhanceBadge || "AI Upscale + Smooth"
+                    : "AI Enhance Off"}
+                </span>
+              </button>
+
               <div
                 className="inline-flex rounded-md border border-border bg-background p-0.5 text-[11px]"
                 title="Compare Before (Original) vs After (Edited) smoothly (Shortcut: B)"
@@ -2194,7 +2713,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   <span>After (Edited)</span>
                 </button>
               </div>
-              <div className="font-mono text-sm font-semibold tabular-nums text-primary">
+              <div
+                ref={timecodeDisplayRef}
+                className="font-mono text-sm font-semibold tabular-nums text-primary"
+              >
                 {formatTimecode(playheadSec, roomState.settings.fps)}
               </div>
             </div>
@@ -2203,8 +2725,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           <div className="relative bg-black flex items-center justify-center p-3 flex-1 min-h-[260px]">
             <canvas
               ref={canvasRef}
-              width={1280}
-              height={720}
+              width={previewCanvasDims.width}
+              height={previewCanvasDims.height}
               className="w-full aspect-video rounded border border-zinc-800 bg-black object-contain"
             />
             {isBuffering && (
@@ -2942,6 +3464,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
               {/* Local Playhead Needle */}
               <div
+                ref={playheadNeedleRef}
                 style={{ left: `${playheadSec * pixelsPerSec}px` }}
                 className="absolute top-0 bottom-0 w-0.5 bg-primary pointer-events-none z-30"
               >
