@@ -51,7 +51,7 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
   onInsertToTimeline,
   onDownloadAsset,
 }) => {
-  const [filter, setFilter] = useState<"all" | AssetType>("all");
+  const [filter, setFilter] = useState<"all" | AssetType | "apk">("all");
   const [query, setQuery] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<StudioAsset | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -184,6 +184,7 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
   );
 
   const filteredAssets = assets.filter((asset) => {
+    if (filter === "apk") return false;
     if (filter !== "all" && asset.type !== filter) return false;
     if (query.trim()) {
       const q = query.toLowerCase();
@@ -194,6 +195,18 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
       );
     }
     return true;
+  });
+
+  const filteredApks = apks.filter((apk) => {
+    if (!query.trim()) return true;
+    const q = query.toLowerCase();
+    return (
+      apk.name.toLowerCase().includes(q) ||
+      apk.version.toLowerCase().includes(q) ||
+      apk.fileName.toLowerCase().includes(q) ||
+      apk.uploadedBy.toLowerCase().includes(q) ||
+      (apk.description ? apk.description.toLowerCase().includes(q) : false)
+    );
   });
 
   const probeMediaMetadata = async (
@@ -527,9 +540,13 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  apkSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-                }
+                onClick={() => {
+                  setFilter("apk");
+                  setSelectedAsset(null);
+                  window.setTimeout(() => {
+                    apkSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  }, 40);
+                }}
                 className="text-left group cursor-pointer focus-visible:outline-none"
               >
                 <p className="text-xs text-slate-600 dark:text-[#a1a1aa] group-hover:text-primary transition-colors">
@@ -619,20 +636,26 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
 
         {/* Filter & Search Toolbar */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-1 p-1 rounded-[16px] w-fit [transform:translate3d(0,0,0)] bg-white/[0.72] dark:bg-[rgba(15,16,20,0.62)] backdrop-blur-[32px] backdrop-saturate-[185%] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.92),0_10px_28px_-10px_rgba(15,23,42,0.1)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.1),0_10px_28px_-10px_rgba(0,0,0,0.55)]">
+          <div className="flex items-center gap-1 p-1 rounded-[16px] w-fit max-w-full overflow-x-auto [transform:translate3d(0,0,0)] bg-white/[0.72] dark:bg-[rgba(15,16,20,0.62)] backdrop-blur-[32px] backdrop-saturate-[185%] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.92),0_10px_28px_-10px_rgba(15,23,42,0.1)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.1),0_10px_28px_-10px_rgba(0,0,0,0.55)]">
             {(
               [
                 { id: "all", label: "All Assets" },
                 { id: "video", label: "Video" },
                 { id: "image", label: "Frames" },
                 { id: "audio", label: "Audio" },
+                { id: "apk", label: "APKs" },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-[12px] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => {
+                  setFilter(tab.id);
+                  if (tab.id === "apk") {
+                    setSelectedAsset(null);
+                  }
+                }}
+                className={`px-2.5 sm:px-3 py-1.5 rounded-[12px] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === tab.id
                     ? "bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.1)] dark:bg-white/[0.15] dark:text-white dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12)]"
                     : "text-slate-600 hover:text-slate-950 dark:text-[#a1a1aa] dark:hover:text-white"
@@ -649,13 +672,18 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter by filename, codec, uploader..."
+              placeholder={
+                filter === "apk"
+                  ? "Filter APKs by app name, version..."
+                  : "Filter by filename, codec, uploader..."
+              }
               className="w-full rounded-[16px] bg-white/[0.72] dark:bg-[rgba(15,16,20,0.62)] backdrop-blur-[32px] backdrop-saturate-[185%] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.92),0_10px_28px_-10px_rgba(15,23,42,0.1)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.1),0_10px_28px_-10px_rgba(0,0,0,0.55)] pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-[#f5f5f7] placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             />
           </div>
         </div>
 
         {/* Vault Grid + Preview Split */}
+        {filter !== "apk" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className={selectedAsset ? "lg:col-span-8" : "lg:col-span-12"}>
             {filteredAssets.length === 0 ? (
@@ -964,13 +992,15 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
             </aside>
           )}
         </div>
+        )}
 
         {/* Dedicated Vault-Only Apps & APK Packages Section */}
+        {(filter === "apk" || filter === "all") && (
         <section
           ref={apkSectionRef}
           id="vault-app-apks"
           aria-label="App APK Downloads"
-          className="pt-4 space-y-5"
+          className={filter === "apk" ? "space-y-5" : "pt-4 space-y-5"}
         >
           <LiquidGlassSurface as="div" radiusClass="rounded-[24px]" innerClassName="p-6 sm:p-8 space-y-6">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1113,21 +1143,25 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
                   </div>
                 ))}
               </div>
-            ) : apks.length === 0 ? (
+            ) : filteredApks.length === 0 ? (
               <div className="rounded-[18px] bg-slate-900/[0.035] dark:bg-white/[0.035] p-8 text-center space-y-2">
                 <Package className="h-7 w-7 text-slate-500 dark:text-[#8e8e93] mx-auto" />
                 <p className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7]">
-                  No App APK files stored in Vault yet
+                  {apks.length === 0
+                    ? "No App APK files stored in Vault yet"
+                    : "No matching APK packages"}
                 </p>
                 <p className="text-xs text-slate-600 dark:text-[#a1a1aa] max-w-md mx-auto">
-                  {isStudioAdmin
-                    ? "Upload your shared .apk files above and they will appear here immediately for signed-in customers to download."
-                    : "Once RUDRA EDITS uploads the shared app .apk files into this Vault library, signed-in customers can download them right here."}
+                  {apks.length === 0
+                    ? isStudioAdmin
+                      ? "Upload your shared .apk files above and they will appear here immediately for signed-in customers to download."
+                      : "Once RUDRA EDITS uploads the shared app .apk files into this Vault library, signed-in customers can download them right here."
+                    : "Clear or adjust the search box above to view all stored APK packages."}
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {apks.map((apk) => (
+                {filteredApks.map((apk) => (
                   <article
                     key={apk.id}
                     className="rounded-[20px] bg-white/[0.76] hover:bg-white/[0.9] dark:bg-white/[0.05] dark:hover:bg-white/[0.08] p-5 flex flex-col justify-between gap-4 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.12),inset_0_0.5px_0_rgba(255,255,255,0.92)] dark:shadow-[0_16px_36px_-12px_rgba(0,0,0,0.55),inset_0_0.5px_0_rgba(255,255,255,0.1)] transition-colors duration-200"
@@ -1201,6 +1235,7 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
             )}
           </LiquidGlassSurface>
         </section>
+        )}
       </div>
     </main>
   );
