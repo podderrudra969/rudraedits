@@ -6,6 +6,7 @@ interface BottomAccessDockProps {
   activeRoute: StudioRoute;
   onNavigate: (route: StudioRoute) => void;
   scrollProgress?: number;
+  showScrollProgress?: boolean;
 }
 
 const ACCESS_ITEMS: {
@@ -22,11 +23,13 @@ const ACCESS_ITEMS: {
   { id: "support", label: "Support", shortLabel: "Support", icon: LifeBuoy },
 ];
 
-export const BottomAccessDock: React.FC<BottomAccessDockProps> = ({
+export const BottomAccessDock: React.FC<BottomAccessDockProps> = React.memo(({
   activeRoute,
   onNavigate,
   scrollProgress,
+  showScrollProgress = false,
 }) => {
+  const displayProgress = showScrollProgress || typeof scrollProgress === "number";
   return (
     <div className="fixed bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-0.75rem)] sm:w-auto max-w-[calc(100vw-0.75rem)] pointer-events-none">
       <nav
@@ -62,18 +65,23 @@ export const BottomAccessDock: React.FC<BottomAccessDockProps> = ({
           })}
         </div>
 
-        {typeof scrollProgress === "number" && (
+        {displayProgress && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-4 bottom-0 h-[1.5px] rounded-full bg-slate-900/[0.08] dark:bg-white/[0.06] overflow-hidden"
           >
             <div
-              className="h-full bg-[#e0231c]/80 transition-[width] duration-75"
-              style={{ width: `${Math.max(4, scrollProgress * 100)}%` }}
+              className="h-full bg-[#e0231c]/80 transition-[width] duration-75 will-change-[width]"
+              style={{
+                width:
+                  typeof scrollProgress === "number"
+                    ? `${Math.max(4, scrollProgress * 100)}%`
+                    : "var(--sanctuary-scroll-pct, 4%)",
+              }}
             />
           </div>
         )}
       </nav>
     </div>
   );
-};
+});

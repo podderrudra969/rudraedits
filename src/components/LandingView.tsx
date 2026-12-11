@@ -245,9 +245,16 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
   const [hoverChip, setHoverChip] = useState<number>(-1);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
+  const [loadedPlateIds, setLoadedPlateIds] = useState<Record<string, boolean>>({});
   const plateVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const plateCardRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  const markPlateLoaded = (videoId: string) => {
+    setLoadedPlateIds((prev) => (prev[videoId] ? prev : { ...prev, [videoId]: true }));
+  };
 
   const handlePlayPlateVideo = (videoId: string) => {
+    markPlateLoaded(videoId);
     if (playingVideoId === videoId) return;
     const target = plateVideoRefs.current[videoId];
     if (!target) return;
@@ -287,9 +294,11 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
     ).matches;
     const isCoarse = window.matchMedia("(hover: none)").matches;
 
-    // Generate subtle procedural film grain overlay
-    if (grainRef.current) {
-      const S = 180;
+    // Defer procedural film grain overlay off critical first-paint path
+    let grainTimer: number | undefined;
+    const buildGrain = () => {
+      if (!grainRef.current) return;
+      const S = 96;
       const gCvs = cvs(S, S);
       const gCtx = gCvs.getContext("2d");
       if (gCtx) {
@@ -304,6 +313,12 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
         gCtx.putImageData(im, 0, 0);
         grainRef.current.style.backgroundImage = `url(${gCvs.toDataURL("image/png")})`;
       }
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(buildGrain, { timeout: 600 });
+      grainTimer = idleId;
+    } else {
+      grainTimer = window.setTimeout(buildGrain, 160);
     }
 
     // Split display headings into word masks
@@ -379,18 +394,18 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
       if (!el.closest("#sanctuary-hero")) io.observe(el);
     });
 
-    // Staggered hero exit on scroll
+    // Staggered hero exit on scroll (rAF-throttled, GPU compositor-only properties)
     const hero = root.querySelector<HTMLElement>("#sanctuary-hero");
     const seq = hero
       ? [
-          { el: hero.querySelector<HTMLElement>(".sanctuary-peek"), at: 0.0, span: 0.26, blur: 10, shift: false },
-          { el: hero.querySelector<HTMLElement>(".sanctuary-hero-cue"), at: 0.1, span: 0.3, blur: 0, shift: true },
+          { el: hero.querySelector<HTMLElement>(".sanctuary-peek"), at: 0.0, span: 0.26, shift: true },
+          { el: hero.querySelector<HTMLElement>(".sanctuary-hero-cue"), at: 0.1, span: 0.3, shift: true },
           ...Array.from(hero.querySelectorAll<HTMLElement>(".sanctuary-chip")).map(
-            (el, i) => ({ el, at: 0.2 + i * 0.1, span: 0.3, blur: 0, shift: true })
+            (el, i) => ({ el, at: 0.2 + i * 0.1, span: 0.3, shift: true })
           ),
-          { el: hero.querySelector<HTMLElement>(".sanctuary-chapters"), at: 0.6, span: 0.3, blur: 0, shift: false },
-          { el: hero.querySelector<HTMLElement>(".sanctuary-hero-side"), at: 0.7, span: 0.3, blur: 0, shift: false },
-        ].filter((item): item is { el: HTMLElement; at: number; span: number; blur: number; shift: boolean } => Boolean(item.el))
+          { el: hero.querySelector<HTMLElement>(".sanctuary-chapters"), at: 0.6, span: 0.3, shift: false },
+          { el: hero.querySelector<HTMLElement>(".sanctuary-hero-side"), at: 0.7, span: 0.3, shift: false },
+        ].filter((item): item is { el: HTMLElement; at: number; span: number; shift: boolean } => Boolean(item.el))
       : [];
 
     const smoothStep = (e0: number, e1: number, x: number) => {
@@ -399,7 +414,9 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
     };
 
     let heroExitActive = false;
+    let heroExitRaf = 0;
     const applyHeroExit = () => {
+      heroExitRaf = 0;
       if (!isActiveRef.current) return;
       const vh = window.innerHeight || 800;
       const t = Math.max(0, Math.min(1, window.scrollY / Math.max(1, vh * 0.58)));
@@ -408,7 +425,6 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
         seq.forEach((o) => {
           o.el.style.opacity = "";
           o.el.style.transform = "";
-          o.el.style.filter = "";
           o.el.style.pointerEvents = "";
           o.el.style.transition = "";
         });
@@ -423,15 +439,17 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
         if (o.shift) {
           o.el.style.transform = `translate3d(0,${((1 - a) * 15).toFixed(1)}px,0)`;
         }
-        if (o.blur) {
-          o.el.style.filter = a > 0.999 ? "" : `blur(${((1 - a) * o.blur).toFixed(1)}px)`;
-        }
         o.el.style.pointerEvents = a < 0.05 ? "none" : "";
       });
     };
+    const scheduleHeroExit = () => {
+      if (!heroExitRaf && isActiveRef.current) {
+        heroExitRaf = requestAnimationFrame(applyHeroExit);
+      }
+    };
     applyHeroExitRef.current = applyHeroExit;
-    window.addEventListener("scroll", applyHeroExit, { passive: true });
-    window.addEventListener("resize", applyHeroExit, { passive: true });
+    window.addEventListener("scroll", scheduleHeroExit, { passive: true });
+    window.addEventListener("resize", scheduleHeroExit, { passive: true });
 
     // Custom pointer follower
     let cursorRaf = 0;
@@ -550,7 +568,13 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
           .forEach((el) => el.classList.add("rv-in"));
       },
       onSectionChange: (index) => setActiveSec(index),
-      onScrollFractionChange: (fraction) => scrollProgressCbRef.current?.(fraction),
+      onScrollFractionChange: (fraction) => {
+        document.documentElement.style.setProperty(
+          "--sanctuary-scroll-pct",
+          `${Math.max(4, fraction * 100).toFixed(2)}%`
+        );
+        scrollProgressCbRef.current?.(fraction);
+      },
     });
     engine.setActive(isActiveRef.current);
     engineRef.current = engine;
@@ -560,14 +584,21 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
       hasCompletedSanctuaryBoot = true;
       setReady(true);
       revealHero(true);
-    }, 2200);
+    }, 1800);
 
     return () => {
+      if (grainTimer !== undefined) {
+        if (typeof window.cancelIdleCallback === "function") {
+          window.cancelIdleCallback(grainTimer);
+        }
+        window.clearTimeout(grainTimer);
+      }
+      if (heroExitRaf) cancelAnimationFrame(heroExitRaf);
       window.clearTimeout(safetyTid);
       revealTimers.forEach((id) => window.clearTimeout(id));
       io.disconnect();
-      window.removeEventListener("scroll", applyHeroExit);
-      window.removeEventListener("resize", applyHeroExit);
+      window.removeEventListener("scroll", scheduleHeroExit);
+      window.removeEventListener("resize", scheduleHeroExit);
       window.removeEventListener("pointermove", onPointerMove);
       root.removeEventListener("pointerover", onCursorOver);
       stopCursorLoop();
@@ -577,6 +608,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
       ensureHeroRevealedRef.current = null;
       engine.destroy();
       engineRef.current = null;
+      document.documentElement.style.removeProperty("--sanctuary-scroll-pct");
       scrollProgressCbRef.current?.(0);
     };
   }, []);
@@ -635,6 +667,35 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
 
   const primaryMotionVideos = motionVideos.slice(0, 3);
   const secondaryMotionVideos = motionVideos.slice(3);
+
+  // Lazy-load Chapter 02 videos only when near the viewport so initial page load never opens 10 concurrent video decoders
+  useEffect(() => {
+    if (!isActive || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const videoId = (entry.target as HTMLElement).dataset.plateId;
+          if (!videoId) return;
+          if (entry.isIntersecting) {
+            setLoadedPlateIds((prev) => (prev[videoId] ? prev : { ...prev, [videoId]: true }));
+          } else {
+            const vid = plateVideoRefs.current[videoId];
+            if (vid && !vid.paused) {
+              vid.pause();
+            }
+          }
+        });
+      },
+      { rootMargin: "320px 0px", threshold: 0.01 }
+    );
+
+    motionVideos.forEach((video) => {
+      const card = plateCardRefs.current[video.id];
+      if (card) observer.observe(card);
+    });
+
+    return () => observer.disconnect();
+  }, [isActive, motionVideos]);
 
   const heroSuiteImg = staticUrl(
     "/src/assets/images/hero_color_suite_1795585783818.jpg"
@@ -866,9 +927,14 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                     : "Motion Reference & Dispatch";
               const displayTitle = video.name.replace(/\.[^.]+$/, "");
               const isVideoPlaying = playingVideoId === video.id;
+              const isPlateReady = Boolean(loadedPlateIds[video.id] || isVideoPlaying);
               return (
                 <article
                   key={video.id}
+                  ref={(el) => {
+                    plateCardRefs.current[video.id] = el;
+                  }}
+                  data-plate-id={video.id}
                   className="sanctuary-card"
                   data-rv="up"
                   data-cursor
@@ -879,13 +945,13 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                         ref={(el) => {
                           plateVideoRefs.current[video.id] = el;
                         }}
-                        src={`${mediaUrl(video.url)}#t=0.5`}
+                        src={isPlateReady ? `${mediaUrl(video.url)}#t=0.5` : undefined}
                         controls={isVideoPlaying}
                         controlsList="nodownload"
                         onContextMenu={(e) => e.preventDefault()}
                         playsInline
                         loop
-                        preload="metadata"
+                        preload={isPlateReady ? "metadata" : "none"}
                         onPlay={() => setPlayingVideoId(video.id)}
                         onPause={() =>
                           setPlayingVideoId((prev) => (prev === video.id ? null : prev))
@@ -958,9 +1024,14 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                 const overallIdx = idx + 3;
                 const displayTitle = video.name.replace(/\.[^.]+$/, "");
                 const isVideoPlaying = playingVideoId === video.id;
+                const isPlateReady = Boolean(loadedPlateIds[video.id] || isVideoPlaying);
                 return (
                   <article
                     key={video.id}
+                    ref={(el) => {
+                      plateCardRefs.current[video.id] = el;
+                    }}
+                    data-plate-id={video.id}
                     className="sanctuary-card"
                     data-rv="up"
                     data-cursor
@@ -971,13 +1042,13 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                         ref={(el) => {
                           plateVideoRefs.current[video.id] = el;
                         }}
-                        src={`${mediaUrl(video.url)}#t=0.5`}
+                        src={isPlateReady ? `${mediaUrl(video.url)}#t=0.5` : undefined}
                         controls={isVideoPlaying}
                         controlsList="nodownload"
                         onContextMenu={(e) => e.preventDefault()}
                         playsInline
                         loop
-                        preload="metadata"
+                        preload={isPlateReady ? "metadata" : "none"}
                         onPlay={() => setPlayingVideoId(video.id)}
                         onPause={() =>
                           setPlayingVideoId((prev) => (prev === video.id ? null : prev))
@@ -1247,6 +1318,8 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
             <img
               src={heroSuiteImg}
               alt=""
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover scale-105 opacity-20 dark:opacity-36 blur-md brightness-125 dark:brightness-100 saturate-[0.95] dark:saturate-[1.3]"
             />

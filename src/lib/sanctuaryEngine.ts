@@ -152,11 +152,11 @@ export function mountSanctuaryEngine(
   let isSoftwareGl = false;
 
   const LOW = COARSE;
-  let WANT_POST = true;
+  let WANT_POST = !LOW;
   let WANT_SHADOW = !LOW;
-  let DPR_CAP = LOW ? 1.35 : 1.75;
+  let DPR_CAP = LOW ? 1.15 : 1.5;
 
-  const PERF = { scale: 1, acc: 0, n: 0, locked: false };
+  const PERF = { scale: 1, acc: 0, n: 0, locked: false, warmup: 8 };
 
   let renderer: THREE.WebGLRenderer;
   let scene: THREE.Scene;
@@ -2603,46 +2603,49 @@ export function mountSanctuaryEngine(
     const pulse = Math.sin(clock * 0.95) * 0.5 + 0.5;
     const f = RIG.focusAmt;
 
-    if (WORLD.hallHalo) {
-      WORLD.hallHalo.material.opacity =
-        0.3 + f * 0.14 + Math.sin(clock * 0.5) * 0.02;
-    }
-    if (WORLD.hallLight) {
-      WORLD.hallLight.intensity =
-        3.4 * (1 + f * 0.28) * (1 + Math.sin(clock * 0.43) * 0.03);
-    }
-    if (WORLD.moonHalo) {
-      WORLD.moonHalo.material.opacity =
-        0.44 + f * 0.1 + Math.sin(clock * 0.34) * 0.03;
-    }
-    WORLD.lanternLights.forEach((l, i) => {
-      l.intensity =
-        2.6 *
-        (1 + f * 0.5) *
-        (0.95 + 0.06 * Math.sin(clock * (1.1 + i * 0.25) + i * 2.1) + 0.04 * pulse);
-    });
-    WORLD.lanternGlows.forEach((g) => {
-      g.quaternion.copy(camera.quaternion);
-    });
-    WORLD.haze.forEach((h) => {
-      const u = h.userData as { sp: number; ph: number; x0: number };
-      h.position.x = u.x0 + Math.sin(clock * u.sp + u.ph) * 5.5;
-      h.quaternion.copy(camera.quaternion);
-    });
-    WORLD.ripples.forEach((r) => {
-      const u = r.userData as { t: number; x: number; z: number; sp: number };
-      u.t += dt * u.sp;
-      if (u.t > 4) {
-        u.t = 0;
-        u.x = (Math.random() - 0.5) * 22;
-        u.z = -8 + Math.random() * 22;
+    const inSanctuaryView = RIG.smooth < 4.35;
+    if (inSanctuaryView) {
+      if (WORLD.hallHalo) {
+        WORLD.hallHalo.material.opacity =
+          0.3 + f * 0.14 + Math.sin(clock * 0.5) * 0.02;
       }
-      const k = u.t / 4;
-      const s = 0.3 + k * 4.2;
-      r.scale.set(s, s, 1);
-      r.position.set(u.x, 0.02, u.z);
-      r.material.opacity = Math.sin(k * Math.PI) * 0.16;
-    });
+      if (WORLD.hallLight) {
+        WORLD.hallLight.intensity =
+          3.4 * (1 + f * 0.28) * (1 + Math.sin(clock * 0.43) * 0.03);
+      }
+      if (WORLD.moonHalo) {
+        WORLD.moonHalo.material.opacity =
+          0.44 + f * 0.1 + Math.sin(clock * 0.34) * 0.03;
+      }
+      WORLD.lanternLights.forEach((l, i) => {
+        l.intensity =
+          2.6 *
+          (1 + f * 0.5) *
+          (0.95 + 0.06 * Math.sin(clock * (1.1 + i * 0.25) + i * 2.1) + 0.04 * pulse);
+      });
+      WORLD.lanternGlows.forEach((g) => {
+        g.quaternion.copy(camera.quaternion);
+      });
+      WORLD.haze.forEach((h) => {
+        const u = h.userData as { sp: number; ph: number; x0: number };
+        h.position.x = u.x0 + Math.sin(clock * u.sp + u.ph) * 5.5;
+        h.quaternion.copy(camera.quaternion);
+      });
+      WORLD.ripples.forEach((r) => {
+        const u = r.userData as { t: number; x: number; z: number; sp: number };
+        u.t += dt * u.sp;
+        if (u.t > 4) {
+          u.t = 0;
+          u.x = (Math.random() - 0.5) * 22;
+          u.z = -8 + Math.random() * 22;
+        }
+        const k = u.t / 4;
+        const s = 0.3 + k * 4.2;
+        r.scale.set(s, s, 1);
+        r.position.set(u.x, 0.02, u.z);
+        r.material.opacity = Math.sin(k * Math.PI) * 0.16;
+      });
+    }
 
     if (WORD.group && WORD.ink) {
       const near = smooth(0.02, 0.92, RIG.smooth);
@@ -2661,8 +2664,12 @@ export function mountSanctuaryEngine(
       m.visible = a > 0.006;
     });
 
-    updateLeaves(dt);
-    updateWisps(dt);
+    if (inSanctuaryView) {
+      updateLeaves(dt);
+    }
+    if (!COARSE && WISP.mesh && RIG.smooth < 3.6) {
+      updateWisps(dt);
+    }
   }
 
   function renderScene() {
@@ -2694,11 +2701,39 @@ export function mountSanctuaryEngine(
 
   function frame(now: number) {
     if (!running || destroyed) return;
-    const raw = (now - tPrev) / 1000 || 0;
+    const rawMs = tPrev ? now - tPrev : 16.67;
+    const raw = rawMs / 1000;
     const dt = Math.min(raw, 0.05);
     tPrev = now;
     clock += dt;
     fadeIn = INTRO.t0 ? sat((now - INTRO.t0) / 700) : 1;
+
+    if (!PERF.locked && !isSoftwareGl && fadeIn >= 1) {
+      if (PERF.warmup > 0) {
+        PERF.warmup--;
+      } else {
+        PERF.acc += Math.min(rawMs, 80);
+        PERF.n++;
+        if (PERF.n >= 28) {
+          const avgMs = PERF.acc / PERF.n;
+          PERF.acc = 0;
+          PERF.n = 0;
+          if (avgMs > 24.5) {
+            if (WANT_POST) {
+              WANT_POST = false;
+              renderer.outputColorSpace = THREE.SRGBColorSpace;
+              renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            } else if (PERF.scale > 0.78) {
+              PERF.scale = 0.76;
+              PERF.locked = true;
+              resize();
+            } else {
+              PERF.locked = true;
+            }
+          }
+        }
+      }
+    }
 
     const y = window.scrollY;
     RIG.prog = progressFor(y);
@@ -2776,13 +2811,13 @@ export function mountSanctuaryEngine(
   const JOBS: [string, () => void | Promise<unknown>][] = [
     [
       "Reading the type",
-      () =>
-        document.fonts
-          ? Promise.race([
-              document.fonts.load('600 240px "Onest"').catch(() => {}),
-              new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
-            ])
-          : undefined,
+      () => {
+        if (!document.fonts || document.fonts.status === "loaded") return undefined;
+        return Promise.race([
+          document.fonts.load('600 240px "Onest"').catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 120)),
+        ]);
+      },
     ],
     [
       "Pouring the ground",
@@ -2856,7 +2891,7 @@ export function mountSanctuaryEngine(
       stepIdx++;
       callbacks.onProgress?.(Math.round((stepIdx / JOBS.length) * 100));
       if (stepIdx < JOBS.length) {
-        timerId = window.setTimeout(runNextJob, 14);
+        timerId = window.setTimeout(runNextJob, 4);
       } else {
         window.addEventListener("pointermove", onMove, { passive: true });
         window.addEventListener("resize", onResize, { passive: true });
@@ -2890,7 +2925,7 @@ export function mountSanctuaryEngine(
     }
   };
 
-  timerId = window.setTimeout(runNextJob, 32);
+  timerId = window.setTimeout(runNextJob, 8);
 
   return {
     setFocus: (index: number) => {

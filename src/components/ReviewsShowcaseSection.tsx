@@ -65,6 +65,8 @@ export const ReviewsShowcaseSection: React.FC<ReviewsShowcaseSectionProps> = ({
         <img
           src={backdropImg}
           alt=""
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover scale-105 opacity-20 dark:opacity-32 blur-md brightness-125 dark:brightness-100 saturate-[0.95] dark:saturate-[1.3]"
         />

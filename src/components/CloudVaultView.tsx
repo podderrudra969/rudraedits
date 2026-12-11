@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { AssetType, StudioAsset } from "../types/studio";
+import type { AssetType, StudioApkAsset, StudioAsset } from "../types/studio";
 import { apiUrl, mediaUrl, staticUrl } from "../lib/api";
 import { downloadStudioMedia } from "../lib/download";
 import { formatBytes, formatShortTime } from "../lib/timecode";
@@ -22,11 +22,18 @@ import {
   Play,
   Camera,
   Loader2,
+  Smartphone,
+  ShieldCheck,
+  Lock,
+  Package,
 } from "lucide-react";
 
 interface CloudVaultViewProps {
   assets: StudioAsset[];
   uploaderName: string;
+  isSignedIn?: boolean;
+  isStudioAdmin?: boolean;
+  onRequireSignIn?: () => void;
   onAssetUploaded: (asset: StudioAsset) => void;
   onAssetDeleted: (assetId: string) => void;
   onInsertToTimeline: (asset: StudioAsset) => void;
@@ -36,6 +43,9 @@ interface CloudVaultViewProps {
 export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
   assets,
   uploaderName,
+  isSignedIn = false,
+  isStudioAdmin = false,
+  onRequireSignIn,
   onAssetUploaded,
   onAssetDeleted,
   onInsertToTimeline,
@@ -50,9 +60,45 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, VideoThumbnailResult>>({});
   const [capturingIds, setCapturingIds] = useState<Record<string, boolean>>({});
   const [captureError, setCaptureError] = useState<string | null>(null);
+
+  // Vault-only App APK repository state
+  const [apks, setApks] = useState<StudioApkAsset[]>([]);
+  const [apksLoading, setApksLoading] = useState<boolean>(true);
+  const [apkUploadProgress, setApkUploadProgress] = useState<number | null>(null);
+  const [apkUploadError, setApkUploadError] = useState<string | null>(null);
+  const [apkNameInput, setApkNameInput] = useState("");
+  const [apkVersionInput, setApkVersionInput] = useState("");
+  const [apkDescInput, setApkDescInput] = useState("");
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const apkInputRef = useRef<HTMLInputElement>(null);
+  const apkSectionRef = useRef<HTMLElement>(null);
   const inspectorVideoRef = useRef<HTMLVideoElement | null>(null);
   const attemptedThumbIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    setApksLoading(true);
+    fetch(apiUrl("/api/apks"))
+      .then(async (res) => {
+        if (!res.ok) return { apks: [] as StudioApkAsset[] };
+        return (await res.json()) as { apks?: StudioApkAsset[] };
+      })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data.apks)) {
+          setApks(data.apks);
+        }
+      })
+      .catch(() => {
+        // Offline / static host without API backend leaves empty APK list
+      })
+      .finally(() => {
+        if (!cancelled) setApksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,13 +134,18 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
             });
           }
         }
+        // Yield briefly between captures so UI scrolling stays smooth
+        await new Promise((resolve) => window.setTimeout(resolve, 110));
       }
     };
 
-    void runQueue();
+    const startTimer = window.setTimeout(() => {
+      void runQueue();
+    }, 180);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(startTimer);
     };
   }, [assets]);
 
@@ -283,6 +334,152 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
     }
   };
 
+  const handleUploadApkFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    if (!isSignedIn) {
+      onRequireSignIn?.();
+      return;
+    }
+    const file = fileList[0];
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith(".apk") && !lowerName.endsWith(".apks") && !lowerName.endsWith(".xapk")) {
+      setApkUploadError("Please select a valid .apk, .apks, or .xapk Android package file.");
+      return;
+    }
+    if (file.size <= 0) {
+      setApkUploadError("Selected APK file appears to be empty.");
+      return;
+    }
+    if (file.size > 512 * 1024 * 1024) {
+      setApkUploadError("APK exceeds the 512 MB maximum file size.");
+      return;
+    }
+
+    setApkUploadError(null);
+    setApkUploadProgress(0);
+
+    try {
+      const initRes = await fetch(apiUrl("/api/apks/upload/init"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: file.name,
+          sizeBytes: file.size,
+          name: apkNameInput.trim() || undefined,
+          version: apkVersionInput.trim() || undefined,
+          description: apkDescInput.trim() || undefined,
+          uploadedBy: uploaderName,
+        }),
+      });
+
+      if (!initRes.ok) {
+        let message = `Could not initialize upload (HTTP ${initRes.status}).`;
+        try {
+          const errBody = (await initRes.json()) as { error?: string };
+          if (errBody?.error) message = errBody.error;
+        } catch {
+          // Keep HTTP status fallback
+        }
+        throw new Error(message);
+      }
+
+      const { uploadId, chunkSize } = (await initRes.json()) as {
+        uploadId: string;
+        chunkSize?: number;
+      };
+      const effectiveChunkSize =
+        typeof chunkSize === "number" && chunkSize > 0 ? chunkSize : 4 * 1024 * 1024;
+
+      for (let offset = 0; offset < file.size; offset += effectiveChunkSize) {
+        const end = Math.min(offset + effectiveChunkSize, file.size);
+        const chunkBlob = file.slice(offset, end);
+
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open(
+            "POST",
+            apiUrl(`/api/apks/upload/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`)
+          );
+          xhr.setRequestHeader("Content-Type", "application/octet-stream");
+
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) {
+              const totalLoaded = offset + evt.loaded;
+              setApkUploadProgress(Math.min(99, Math.round((totalLoaded / file.size) * 100)));
+            }
+          };
+
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              setApkUploadProgress(Math.min(99, Math.round((end / file.size) * 100)));
+              resolve();
+            } else {
+              let msg = `Chunk upload failed (HTTP ${xhr.status}).`;
+              try {
+                const errData = JSON.parse(xhr.responseText) as { error?: string };
+                if (errData?.error) msg = errData.error;
+              } catch {
+                // Keep HTTP status fallback
+              }
+              reject(new Error(msg));
+            }
+          };
+
+          xhr.onerror = () => {
+            reject(new Error("Network error while uploading APK chunk."));
+          };
+
+          xhr.send(chunkBlob);
+        });
+      }
+
+      const completeRes = await fetch(
+        apiUrl(`/api/apks/upload/${encodeURIComponent(uploadId)}/complete`),
+        { method: "POST" }
+      );
+      if (!completeRes.ok) {
+        let message = `Could not finalize APK upload (HTTP ${completeRes.status}).`;
+        try {
+          const errBody = (await completeRes.json()) as { error?: string };
+          if (errBody?.error) message = errBody.error;
+        } catch {
+          // Keep HTTP status fallback
+        }
+        throw new Error(message);
+      }
+
+      const data = (await completeRes.json()) as { apk: StudioApkAsset };
+      setApks((prev) => [data.apk, ...prev]);
+      setApkNameInput("");
+      setApkVersionInput("");
+      setApkDescInput("");
+    } catch (err) {
+      setApkUploadError(
+        err instanceof Error && err.message ? err.message : "APK upload failed."
+      );
+    } finally {
+      setApkUploadProgress(null);
+    }
+  };
+
+  const handleDownloadApk = (apk: StudioApkAsset) => {
+    if (!isSignedIn) {
+      onRequireSignIn?.();
+      return;
+    }
+    downloadStudioMedia(apk.url, apk.fileName || `${apk.name}.apk`);
+  };
+
+  const handleDeleteApk = async (apk: StudioApkAsset) => {
+    if (!isStudioAdmin || apk.isDefault) return;
+    const res = await fetch(apiUrl(`/api/apks/${encodeURIComponent(apk.id)}`), {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      setApks((prev) => prev.filter((item) => item.id !== apk.id));
+    }
+  };
+
   return (
     <main className="relative isolate overflow-x-clip min-h-[calc(100vh-3.5rem)] bg-[#e9eff6] dark:bg-[#05070a] text-slate-900 dark:text-[#f5f5f7] transition-colors duration-200">
       {/* Diffused studio backdrop for dual-theme iOS liquid glass refraction */}
@@ -328,12 +525,21 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
                   {assets.length}
                 </p>
               </div>
-              <div>
-                <p className="text-xs text-slate-600 dark:text-[#a1a1aa]">Delivery Mode</p>
-                <p className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-[#f5f5f7] mt-0.5">
-                  Range 206
+              <button
+                type="button"
+                onClick={() =>
+                  apkSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+                className="text-left group cursor-pointer focus-visible:outline-none"
+              >
+                <p className="text-xs text-slate-600 dark:text-[#a1a1aa] group-hover:text-primary transition-colors">
+                  App APKs
                 </p>
-              </div>
+                <p className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-[#f5f5f7] mt-0.5 flex items-center gap-1.5">
+                  <span>{apks.length}</span>
+                  <Smartphone className="h-3.5 w-3.5 text-primary" />
+                </p>
+              </button>
             </div>
           </div>
         </LiquidGlassSurface>
@@ -758,6 +964,243 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
             </aside>
           )}
         </div>
+
+        {/* Dedicated Vault-Only Apps & APK Packages Section */}
+        <section
+          ref={apkSectionRef}
+          id="vault-app-apks"
+          aria-label="App APK Downloads"
+          className="pt-4 space-y-5"
+        >
+          <LiquidGlassSurface as="div" radiusClass="rounded-[24px]" innerClassName="p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-primary">
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>Vault Exclusive · Apps &amp; APK Library</span>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-[#a1a1aa]">
+                    {isSignedIn ? (
+                      <>
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                        <span>Signed-In Customer Download Access Active</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="h-3.5 w-3.5 text-amber-500" />
+                        <span>Sign In Required to Download APKs</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#f5f5f7]">
+                  Editing Apps &amp; APK Packages
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-[#a1a1aa] max-w-2xl">
+                  Android `.apk` builds shared by RUDRA EDITS are stored exclusively in this protected Vault section so signed-in customers can download them directly.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-4 shrink-0">
+                <div className="text-right">
+                  <p className="text-[11px] text-slate-600 dark:text-[#a1a1aa]">Stored APKs</p>
+                  <p className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-[#f5f5f7]">
+                    {apks.length}
+                  </p>
+                </div>
+                {!isSignedIn && onRequireSignIn && (
+                  <button
+                    type="button"
+                    onClick={onRequireSignIn}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-[0_4px_14px_-4px_rgba(225,29,72,0.5)] hover:bg-primary/90 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Sign In to Download</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {isStudioAdmin && (
+              <div className="rounded-[18px] border border-dashed border-slate-900/[0.15] dark:border-white/[0.14] bg-slate-900/[0.025] dark:bg-white/[0.025] p-4 sm:p-5 space-y-4">
+                <input
+                  ref={apkInputRef}
+                  type="file"
+                  accept=".apk,.apks,.xapk,application/vnd.android.package-archive"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleUploadApkFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7]">
+                      Add App APK to Customer Vault
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-[#a1a1aa] mt-0.5">
+                      Upload your shared `.apk`, `.apks`, or `.xapk` packages here (up to 512 MB per app).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => apkInputRef.current?.click()}
+                    disabled={apkUploadProgress !== null}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-[0_4px_14px_-4px_rgba(225,29,72,0.5)] hover:bg-primary/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {apkUploadProgress !== null
+                        ? `Uploading APK ${apkUploadProgress}%`
+                        : "Upload APK File"}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={apkNameInput}
+                    onChange={(e) => setApkNameInput(e.target.value)}
+                    placeholder="App Name (optional, defaults to filename)"
+                    className="rounded-xl bg-white/80 dark:bg-white/[0.06] border border-slate-900/[0.08] dark:border-white/[0.1] px-3 py-2 text-xs text-slate-900 dark:text-[#f5f5f7] placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  />
+                  <input
+                    type="text"
+                    value={apkVersionInput}
+                    onChange={(e) => setApkVersionInput(e.target.value)}
+                    placeholder="Version (e.g. v5.1.0 Pro)"
+                    className="rounded-xl bg-white/80 dark:bg-white/[0.06] border border-slate-900/[0.08] dark:border-white/[0.1] px-3 py-2 text-xs text-slate-900 dark:text-[#f5f5f7] placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  />
+                  <input
+                    type="text"
+                    value={apkDescInput}
+                    onChange={(e) => setApkDescInput(e.target.value)}
+                    placeholder="Notes (optional, e.g. Android 10+ 64-bit)"
+                    className="rounded-xl bg-white/80 dark:bg-white/[0.06] border border-slate-900/[0.08] dark:border-white/[0.1] px-3 py-2 text-xs text-slate-900 dark:text-[#f5f5f7] placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  />
+                </div>
+
+                {apkUploadProgress !== null && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/[0.08] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full bg-primary transition-all duration-150"
+                      style={{ width: `${apkUploadProgress}%` }}
+                    />
+                  </div>
+                )}
+
+                {apkUploadError && (
+                  <p className="text-xs text-red-600 dark:text-red-400 font-medium">
+                    {apkUploadError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {apksLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {[0, 1, 2].map((skeletonIdx) => (
+                  <div
+                    key={skeletonIdx}
+                    className="rounded-[20px] bg-white/60 dark:bg-white/[0.04] p-5 space-y-3 animate-pulse"
+                  >
+                    <div className="h-4 w-28 rounded bg-slate-900/10 dark:bg-white/10" />
+                    <div className="h-3 w-44 rounded bg-slate-900/10 dark:bg-white/10" />
+                    <div className="h-9 rounded-xl bg-slate-900/10 dark:bg-white/10" />
+                  </div>
+                ))}
+              </div>
+            ) : apks.length === 0 ? (
+              <div className="rounded-[18px] bg-slate-900/[0.035] dark:bg-white/[0.035] p-8 text-center space-y-2">
+                <Package className="h-7 w-7 text-slate-500 dark:text-[#8e8e93] mx-auto" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7]">
+                  No App APK files stored in Vault yet
+                </p>
+                <p className="text-xs text-slate-600 dark:text-[#a1a1aa] max-w-md mx-auto">
+                  {isStudioAdmin
+                    ? "Upload your shared .apk files above and they will appear here immediately for signed-in customers to download."
+                    : "Once RUDRA EDITS uploads the shared app .apk files into this Vault library, signed-in customers can download them right here."}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {apks.map((apk) => (
+                  <article
+                    key={apk.id}
+                    className="rounded-[20px] bg-white/[0.76] hover:bg-white/[0.9] dark:bg-white/[0.05] dark:hover:bg-white/[0.08] p-5 flex flex-col justify-between gap-4 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.12),inset_0_0.5px_0_rgba(255,255,255,0.92)] dark:shadow-[0_16px_36px_-12px_rgba(0,0,0,0.55),inset_0_0.5px_0_rgba(255,255,255,0.1)] transition-colors duration-200"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-primary/12 text-primary">
+                            <Smartphone className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7] truncate">
+                              {apk.name}
+                            </h3>
+                            <p className="text-[11px] font-mono text-slate-600 dark:text-[#a1a1aa] truncate">
+                              {apk.version} · {formatBytes(apk.sizeBytes)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {isStudioAdmin && !apk.isDefault && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteApk(apk)}
+                            aria-label={`Delete ${apk.name}`}
+                            className="p-1.5 rounded-lg text-slate-500 dark:text-[#8e8e93] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/15 transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {apk.description && (
+                        <p className="text-xs text-slate-600 dark:text-[#a1a1aa] leading-relaxed">
+                          {apk.description}
+                        </p>
+                      )}
+
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-[#8e8e93] truncate">
+                        {apk.fileName} · {apk.uploadedBy}
+                      </p>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-slate-600 dark:text-[#a1a1aa] inline-flex items-center gap-1">
+                        {isSignedIn ? (
+                          <>
+                            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                            <span>Ready to install</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="h-3.5 w-3.5 text-amber-500" />
+                            <span>Sign in required</span>
+                          </>
+                        )}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadApk(apk)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-[0_4px_14px_-4px_rgba(225,29,72,0.5)] hover:bg-primary/90 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{isSignedIn ? "Download APK" : "Sign In & Download"}</span>
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </LiquidGlassSurface>
+        </section>
       </div>
     </main>
   );

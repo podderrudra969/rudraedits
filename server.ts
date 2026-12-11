@@ -15,6 +15,7 @@ import type {
   CustomerOrder,
   OrderStatus,
   ProjectRoomState,
+  StudioApkAsset,
   StudioAsset,
   WSClientMessage,
   WSServerMessage,
@@ -23,10 +24,13 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const UPLOAD_DIR = path.resolve(process.cwd(), "storage/uploads");
+const APK_DIR = path.resolve(process.cwd(), "storage/apks");
+const PUBLIC_APK_DIR = path.resolve(process.cwd(), "public/assets/apks");
 const STATE_FILE = path.join(DATA_DIR, "studio-state.json");
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(APK_DIR, { recursive: true });
 
 interface PersistedOrderStats {
   totalOrders: number;
@@ -35,6 +39,7 @@ interface PersistedOrderStats {
 
 interface PersistedDatabase {
   assets: StudioAsset[];
+  apks: StudioApkAsset[];
   rooms: Record<string, Omit<ProjectRoomState, "assets" | "collaborators">>;
   orders: CustomerOrder[];
   orderStats: PersistedOrderStats;
@@ -336,7 +341,41 @@ const DEFAULT_CUSTOM_DOMAINS: CustomDomain[] = [
   },
 ];
 
+const APK_EXTENSIONS = new Set([".apk", ".apks", ".xapk"]);
+
+function discoverPublicApks(): StudioApkAsset[] {
+  if (!fs.existsSync(PUBLIC_APK_DIR)) return [];
+  const entries = fs.readdirSync(PUBLIC_APK_DIR, { withFileTypes: true });
+  const discovered: StudioApkAsset[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!APK_EXTENSIONS.has(ext)) continue;
+    const fullPath = path.join(PUBLIC_APK_DIR, entry.name);
+    const stat = fs.statSync(fullPath);
+    const slug = entry.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+    const id = `apk-builtin-${slug || crypto.createHash("md5").update(entry.name).digest("hex").slice(0, 8)}`;
+    const baseName = entry.name.replace(/\.(apk|apks|xapk)$/i, "");
+    const versionMatch = baseName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+    discovered.push({
+      id,
+      name: baseName.replace(/[_-]+/g, " ").trim() || entry.name,
+      version: versionMatch ? `v${versionMatch[1]}` : "Latest Release",
+      fileName: entry.name,
+      storedFileName: entry.name,
+      sizeBytes: stat.size,
+      url: `/api/apks/${id}/download`,
+      uploadedBy: "Rudra Lead",
+      uploadedAt: stat.mtime.toISOString(),
+      isDefault: true,
+    });
+  }
+  return discovered;
+}
+
 function loadDatabase(): PersistedDatabase {
+  const builtInApks = discoverPublicApks();
+  const builtInApkIds = new Set(builtInApks.map((a) => a.id));
   try {
     if (fs.existsSync(STATE_FILE)) {
       const raw = fs.readFileSync(STATE_FILE, "utf8");
@@ -375,9 +414,16 @@ function loadDatabase(): PersistedDatabase {
           missingDefaults.length > 0
             ? [...missingDefaults, ...parsed.assets]
             : parsed.assets;
+
+        const existingUploadedApks = Array.isArray(parsed.apks)
+          ? parsed.apks.filter((a) => !a.isDefault && !builtInApkIds.has(a.id))
+          : [];
+        const mergedApks = [...builtInApks, ...existingUploadedApks];
+
         const normalizedDb: PersistedDatabase = {
           ...parsed,
           assets: mergedAssets,
+          apks: mergedApks,
           orders: parsedOrders,
           orderStats: { totalOrders, completedOrders },
           customLinks:
@@ -389,7 +435,7 @@ function loadDatabase(): PersistedDatabase {
               ? parsed.customDomains
               : [...DEFAULT_CUSTOM_DOMAINS],
         };
-        if (missingDefaults.length > 0) {
+        if (missingDefaults.length > 0 || !Array.isArray(parsed.apks)) {
           fs.writeFileSync(STATE_FILE, JSON.stringify(normalizedDb, null, 2));
         }
         return normalizedDb;
@@ -400,6 +446,7 @@ function loadDatabase(): PersistedDatabase {
   }
   const initial: PersistedDatabase = {
     assets: [...DEFAULT_ASSETS],
+    apks: [...builtInApks],
     rooms: {
       "obsidian-cut": createDefaultRoom("obsidian-cut"),
     },
@@ -503,6 +550,31 @@ const upload = multer({
   limits: { fileSize: 512 * 1024 * 1024, files: 12 }, // 512MB max per upload, up to 12 files
 });
 
+const apkStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, APK_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeExt = APK_EXTENSIONS.has(ext) ? ext : ".apk";
+    const id = crypto.randomUUID();
+    cb(null, `${id}${safeExt}`);
+  },
+});
+
+const apkUpload = multer({
+  storage: apkStorage,
+  limits: { fileSize: 512 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (!APK_EXTENSIONS.has(ext)) {
+      cb(new Error("Only .apk, .apks, or .xapk Android installer packages are supported."));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
 function withUploadErrorHandling(
   middleware: express.RequestHandler
 ): express.RequestHandler {
@@ -526,6 +598,13 @@ function withUploadErrorHandling(
           return;
         }
         res.status(400).json({ error: err.message || "Invalid file upload payload." });
+        return;
+      }
+      if (
+        err instanceof Error &&
+        err.message.includes("Android installer packages")
+      ) {
+        res.status(400).json({ error: err.message });
         return;
       }
       res.status(500).json({
@@ -756,6 +835,309 @@ async function startServer() {
     saveDatabase();
     broadcastAllRooms({ type: "asset:deleted", assetId: target.id });
     res.json({ deleted: true, assetId: target.id });
+  });
+
+  // Chunked APK upload sessions so large APK packages (up to 512 MB) bypass reverse-proxy single-request limits
+  interface PendingApkUploadSession {
+    uploadId: string;
+    tempPath: string;
+    storedFileName: string;
+    fileName: string;
+    name: string;
+    version: string;
+    packageName?: string;
+    description?: string;
+    uploadedBy: string;
+    sizeBytes: number;
+    receivedBytes: number;
+    createdAtMs: number;
+  }
+  const apkUploadSessions = new Map<string, PendingApkUploadSession>();
+
+  const cleanupStaleApkSessions = () => {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const [uid, sess] of apkUploadSessions.entries()) {
+      if (sess.createdAtMs < cutoff) {
+        try {
+          if (fs.existsSync(sess.tempPath)) fs.unlinkSync(sess.tempPath);
+        } catch {
+          // Ignore cleanup errors
+        }
+        apkUploadSessions.delete(uid);
+      }
+    }
+  };
+
+  // List all stored Android App APKs (Vault-only downloads for signed-in customers)
+  app.get("/api/apks", (_req, res) => {
+    res.json({ apks: db.apks });
+  });
+
+  // Initialize chunked APK upload
+  app.post("/api/apks/upload/init", (req, res) => {
+    cleanupStaleApkSessions();
+    const rawFileName = typeof req.body?.fileName === "string" ? req.body.fileName.trim() : "";
+    const fileName = path.basename(rawFileName).slice(0, 140);
+    const ext = path.extname(fileName).toLowerCase();
+    if (!fileName || !APK_EXTENSIONS.has(ext)) {
+      res.status(400).json({
+        error: "Only .apk, .apks, or .xapk Android installer packages are supported.",
+      });
+      return;
+    }
+
+    const sizeBytes = Number(req.body?.sizeBytes);
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+      res.status(400).json({ error: "Invalid APK file size." });
+      return;
+    }
+    if (sizeBytes > 512 * 1024 * 1024) {
+      res.status(413).json({ error: "APK exceeds the 512 MB maximum file size." });
+      return;
+    }
+
+    const uploadId = crypto.randomUUID();
+    const storedFileName = `${uploadId}${ext}`;
+    const tempPath = path.join(APK_DIR, `.tmp-${storedFileName}`);
+    fs.writeFileSync(tempPath, Buffer.alloc(0));
+
+    const originalBase = fileName.replace(/\.(apk|apks|xapk)$/i, "");
+    const rawName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const rawVersion = typeof req.body?.version === "string" ? req.body.version.trim() : "";
+
+    apkUploadSessions.set(uploadId, {
+      uploadId,
+      tempPath,
+      storedFileName,
+      fileName,
+      name: (rawName || originalBase || fileName).slice(0, 120),
+      version: (rawVersion || "v1.0").slice(0, 40),
+      packageName:
+        typeof req.body?.packageName === "string" && req.body.packageName.trim()
+          ? req.body.packageName.trim().slice(0, 120)
+          : undefined,
+      description:
+        typeof req.body?.description === "string" && req.body.description.trim()
+          ? req.body.description.trim().slice(0, 280)
+          : undefined,
+      uploadedBy:
+        typeof req.body?.uploadedBy === "string" && req.body.uploadedBy.trim()
+          ? req.body.uploadedBy.trim().slice(0, 40)
+          : "Rudra Lead",
+      sizeBytes,
+      receivedBytes: 0,
+      createdAtMs: Date.now(),
+    });
+
+    res.json({ uploadId, chunkSize: 4 * 1024 * 1024 });
+  });
+
+  // Upload a single raw binary chunk (4 MB default, well under proxy limits)
+  app.post(
+    "/api/apks/upload/:uploadId/chunk",
+    express.raw({ type: "application/octet-stream", limit: "16mb" }),
+    (req, res) => {
+      const sess = apkUploadSessions.get(req.params.uploadId);
+      if (!sess) {
+        res.status(404).json({ error: "APK upload session expired or not found." });
+        return;
+      }
+
+      const chunkBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (chunkBuf.length === 0) {
+        res.status(400).json({ error: "Empty APK chunk received." });
+        return;
+      }
+
+      const rawOffset = Number(req.query.offset);
+      const offset =
+        Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : sess.receivedBytes;
+
+      if (offset + chunkBuf.length > 512 * 1024 * 1024) {
+        res.status(413).json({ error: "APK exceeds the 512 MB maximum file size." });
+        return;
+      }
+
+      const fd = fs.openSync(sess.tempPath, "r+");
+      try {
+        fs.writeSync(fd, chunkBuf, 0, chunkBuf.length, offset);
+      } finally {
+        fs.closeSync(fd);
+      }
+
+      sess.receivedBytes = Math.max(sess.receivedBytes, offset + chunkBuf.length);
+      res.json({ ok: true, receivedBytes: sess.receivedBytes });
+    }
+  );
+
+  // Finalize chunked APK upload and register it in the Vault database
+  app.post("/api/apks/upload/:uploadId/complete", (req, res) => {
+    const sess = apkUploadSessions.get(req.params.uploadId);
+    if (!sess) {
+      res.status(404).json({ error: "APK upload session not found." });
+      return;
+    }
+
+    if (!fs.existsSync(sess.tempPath)) {
+      apkUploadSessions.delete(sess.uploadId);
+      res.status(404).json({ error: "Uploaded APK staging file is missing." });
+      return;
+    }
+
+    const stat = fs.statSync(sess.tempPath);
+    if (stat.size <= 0) {
+      fs.unlinkSync(sess.tempPath);
+      apkUploadSessions.delete(sess.uploadId);
+      res.status(400).json({ error: "Uploaded APK file is empty." });
+      return;
+    }
+
+    const finalPath = path.join(APK_DIR, sess.storedFileName);
+    fs.renameSync(sess.tempPath, finalPath);
+
+    const id = `apk-${crypto.randomUUID().slice(0, 8)}`;
+    const apk: StudioApkAsset = {
+      id,
+      name: sess.name,
+      packageName: sess.packageName,
+      version: sess.version,
+      description: sess.description,
+      fileName: sess.fileName,
+      storedFileName: sess.storedFileName,
+      sizeBytes: stat.size,
+      url: `/api/apks/${id}/download`,
+      uploadedBy: sess.uploadedBy,
+      uploadedAt: new Date().toISOString(),
+      isDefault: false,
+    };
+
+    apkUploadSessions.delete(sess.uploadId);
+    db.apks.unshift(apk);
+    saveDatabase();
+    res.status(201).json({ apk });
+  });
+
+  // Upload a new APK package directly (kept for small APKs or API clients)
+  app.post("/api/apks", withUploadErrorHandling(apkUpload.single("file")), (req, res) => {
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "No APK file uploaded." });
+      return;
+    }
+
+    const id = `apk-${crypto.randomUUID().slice(0, 8)}`;
+    const originalBase = file.originalname.replace(/\.(apk|apks|xapk)$/i, "");
+    const rawName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const name = (rawName || originalBase || file.originalname).slice(0, 120);
+    const rawVersion = typeof req.body?.version === "string" ? req.body.version.trim() : "";
+    const version = (rawVersion || "v1.0").slice(0, 40);
+    const packageName =
+      typeof req.body?.packageName === "string" && req.body.packageName.trim()
+        ? req.body.packageName.trim().slice(0, 120)
+        : undefined;
+    const description =
+      typeof req.body?.description === "string" && req.body.description.trim()
+        ? req.body.description.trim().slice(0, 280)
+        : undefined;
+    const uploadedBy =
+      typeof req.body?.uploadedBy === "string" && req.body.uploadedBy.trim()
+        ? req.body.uploadedBy.trim().slice(0, 40)
+        : "Rudra Lead";
+
+    const apk: StudioApkAsset = {
+      id,
+      name,
+      packageName,
+      version,
+      description,
+      fileName: file.originalname.slice(0, 140),
+      storedFileName: file.filename,
+      sizeBytes: file.size,
+      url: `/api/apks/${id}/download`,
+      uploadedBy,
+      uploadedAt: new Date().toISOString(),
+      isDefault: false,
+    };
+
+    db.apks.unshift(apk);
+    saveDatabase();
+    res.status(201).json({ apk });
+  });
+
+  // Download an APK package from Cloud Vault storage (with HTTP Byte-Range support)
+  app.get("/api/apks/:id/download", (req, res) => {
+    const apk = db.apks.find((item) => item.id === req.params.id);
+    if (!apk) {
+      res.status(404).json({ error: "APK package not found" });
+      return;
+    }
+
+    const baseDir = apk.isDefault ? PUBLIC_APK_DIR : APK_DIR;
+    const diskName = path.basename(apk.storedFileName || apk.fileName);
+    const filePath = path.join(baseDir, diskName);
+
+    if (!filePath.startsWith(baseDir) || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: "APK package missing from storage" });
+      return;
+    }
+
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const downloadName = apk.fileName || `${apk.name}.apk`;
+    const safeAsciiName =
+      downloadName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 140) || "rudra-app.apk";
+    const range = req.headers.range;
+
+    if (range) {
+      const parts = range.replace(/bytes=/, "").split("-");
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : total - 1;
+      if (Number.isNaN(start) || start >= total || end >= total) {
+        res.status(416).setHeader("Content-Range", `bytes */${total}`).end();
+        return;
+      }
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        "Content-Range": `bytes ${start}-${end}/${total}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": chunkSize,
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        "Content-Length": total,
+        "Accept-Ranges": "bytes",
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(filePath).pipe(res);
+    }
+  });
+
+  // Delete an uploaded APK package from Cloud Vault storage
+  app.delete("/api/apks/:id", (req, res) => {
+    const idx = db.apks.findIndex((item) => item.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: "APK package not found" });
+      return;
+    }
+    const target = db.apks[idx];
+    if (target.isDefault) {
+      res.status(400).json({ error: "Built-in APK packages cannot be deleted via API" });
+      return;
+    }
+    const diskName = path.basename(target.storedFileName || target.fileName);
+    const diskPath = path.join(APK_DIR, diskName);
+    if (diskPath.startsWith(APK_DIR) && fs.existsSync(diskPath)) {
+      fs.unlinkSync(diskPath);
+    }
+    db.apks.splice(idx, 1);
+    saveDatabase();
+    res.json({ deleted: true, apkId: target.id });
   });
 
   // Get room state via REST

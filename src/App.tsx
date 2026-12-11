@@ -203,7 +203,6 @@ export default function App() {
   const pendingServiceRef = useRef<{ route: StudioRoute; room?: string } | null>(null);
   pendingServiceRef.current = pendingService;
   const pendingDownloadAssetRef = useRef<StudioAsset | null>(null);
-  const [overviewScrollProgress, setOverviewScrollProgress] = useState<number>(0);
 
   const {
     localUser,
@@ -331,9 +330,6 @@ export default function App() {
         setHasMountedOverview(true);
       }
       setRoute(nextRoute);
-      if (nextRoute !== "overview") {
-        setOverviewScrollProgress(0);
-      }
       if (isRelativeAssetDeployment()) {
         const currentPath = window.location.pathname || "/";
         const nextUrl =
@@ -423,8 +419,8 @@ export default function App() {
   const openOrders = useCallback(() => navigateTo("orders"), [navigateTo]);
   const openReviews = useCallback(() => navigateTo("reviews"), [navigateTo]);
   const openSupport = useCallback(() => navigateTo("support"), [navigateTo]);
-  const openAuthModal = useCallback(() => {
-    setRequiredServiceLabel(null);
+  const openAuthModal = useCallback((serviceLabel?: string) => {
+    setRequiredServiceLabel(serviceLabel ?? null);
     setPendingService(null);
     setAuthModalOpen(true);
   }, []);
@@ -594,7 +590,6 @@ export default function App() {
             onOpenReviews={openReviews}
             onOpenSupport={openSupport}
             onDownloadVideo={handleDownloadVaultAsset}
-            onScrollProgressChange={setOverviewScrollProgress}
           />
         </div>
       )}
@@ -694,7 +689,10 @@ export default function App() {
       {!isServiceLocked && route === "vault" && (
         <CloudVaultView
           assets={roomState?.assets ?? []}
-          uploaderName={localUser.name}
+          uploaderName={userProfile?.displayName ?? localUser.name}
+          isSignedIn={Boolean(userProfile)}
+          isStudioAdmin={isStudioAdminEmail(userProfile?.email)}
+          onRequireSignIn={() => openAuthModal("Cloud Vault · App APKs")}
           onAssetUploaded={registerLocalAsset}
           onAssetDeleted={removeLocalAsset}
           onInsertToTimeline={handleInsertAssetFromVault}
@@ -785,7 +783,7 @@ export default function App() {
         <BottomAccessDock
           activeRoute={route}
           onNavigate={navigateTo}
-          scrollProgress={route === "overview" ? overviewScrollProgress : undefined}
+          showScrollProgress={route === "overview"}
         />
 
         <AuthModal

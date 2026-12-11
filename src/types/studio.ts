@@ -18,6 +18,21 @@ export interface StudioAsset {
   isDefault?: boolean;
 }
 
+export interface StudioApkAsset {
+  id: string;
+  name: string;
+  packageName?: string;
+  version: string;
+  description?: string;
+  fileName: string;
+  storedFileName?: string;
+  sizeBytes: number;
+  url: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  isDefault?: boolean;
+}
+
 export interface ClipColorGrade {
   exposure: number;    // -50 to 50
   contrast: number;    // 50 to 150
