@@ -206,16 +206,16 @@ export function computeClipEnhancementMetrics(params: {
   let upscaleStrength = 0;
   if (autoEnhanceEnabled) {
     if (safeSrcH < 540 || resRatio >= 1.9) {
-      upscaleStrength = 0.96;
+      upscaleStrength = 0.84;
     } else if (resRatio >= 1.35 || safeSrcH < 720) {
-      upscaleStrength = 0.78;
+      upscaleStrength = 0.72;
     } else if (resRatio > 1.05) {
       upscaleStrength = 0.52;
     } else {
       upscaleStrength = 0.28;
     }
   }
-  upscaleStrength = Math.min(1, Math.max(upscaleStrength, (clarityVal / 100) * 0.92));
+  upscaleStrength = Math.min(0.95, Math.max(upscaleStrength, (clarityVal / 100) * 0.85));
 
   let frameBoostStrength = 0;
   if (autoEnhanceEnabled && isLowFps) {
@@ -238,6 +238,11 @@ export function computeClipEnhancementMetrics(params: {
 }
 
 const VERTEX_SHADER_SRC = `
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+  #else
+    precision mediump float;
+  #endif
   attribute vec2 a_position;
   attribute vec2 a_texCoord;
   varying vec2 v_texCoord;
@@ -247,15 +252,17 @@ const VERTEX_SHADER_SRC = `
   }
 `;
 
-// Studio-Grade Single-Pass GPU Pipeline:
+// Studio-Grade Single-Pass GPU Pipeline (High-Precision FP32 on Mobile & Desktop):
 // 1. Multi-Scale Bidirectional Optical Flow with Candidate SAD Verification (prev -> curr)
-//    - Proper forward-velocity sign: prev(uv - v*phase) <-> curr(uv + v*(1-phase))
-//    - 4-candidate block matching (static, coarse, boosted, fine-refined) stops background shimmer & double edges
-// 2. Hardware-Accelerated 5-Tap Catmull-Rom Bicubic Resampling
-// 3. FidelityFX CAS-style Contrast-Adaptive Super-Resolution + Noise-Floor Coring + Anti-Ringing Clamp
-// 4. Shadow De-banding Dither + Precision Linear Color Grading
+// 2. Weight-Normalized 5-Tap Catmull-Rom Bicubic Resampling with Anti-Ringing Clamp
+// 3. Highlight-Safe FidelityFX CAS Contrast-Adaptive Super-Resolution + Noise-Floor Coring
+// 4. Shadow De-banding Dither + Precision Color Grading
 const FRAGMENT_SHADER_SRC = `
-  precision mediump float;
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+  #else
+    precision mediump float;
+  #endif
 
   uniform sampler2D u_prevTex;
   uniform sampler2D u_currTex;
@@ -276,9 +283,10 @@ const FRAGMENT_SHADER_SRC = `
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
   }
 
-  // Fast 5-tap GPU Catmull-Rom bicubic interpolation using bilinear hardware taps
+  // Normalized 5-tap GPU Catmull-Rom bicubic interpolation with soft overshoot guard
   vec3 sampleCatmullRom(sampler2D tex, vec2 uv) {
-    vec2 samplePos = uv * u_srcDims;
+    vec2 clampedUv = clamp(uv, vec2(0.0), vec2(1.0));
+    vec2 samplePos = clampedUv * u_srcDims;
     vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
     vec2 f = samplePos - texPos1;
     vec2 f2 = f * f;
@@ -292,21 +300,31 @@ const FRAGMENT_SHADER_SRC = `
     vec2 w12 = w1 + w2;
     vec2 offset12 = w2 / max(w12, vec2(0.0001));
 
-    vec2 tc0  = (texPos1 - 1.0) * u_texelSize;
-    vec2 tc3  = (texPos1 + 2.0) * u_texelSize;
-    vec2 tc12 = (texPos1 + offset12) * u_texelSize;
+    vec2 tc0  = clamp((texPos1 - 1.0) * u_texelSize, vec2(0.0), vec2(1.0));
+    vec2 tc3  = clamp((texPos1 + 2.0) * u_texelSize, vec2(0.0), vec2(1.0));
+    vec2 tc12 = clamp((texPos1 + offset12) * u_texelSize, vec2(0.0), vec2(1.0));
 
-    vec3 result = vec3(0.0);
-    result += texture2D(tex, clamp(vec2(tc12.x, tc0.y),  vec2(0.0), vec2(1.0))).rgb * (w12.x * w0.y);
-    result += texture2D(tex, clamp(vec2(tc0.x,  tc12.y), vec2(0.0), vec2(1.0))).rgb * (w0.x  * w12.y);
-    result += texture2D(tex, clamp(vec2(tc12.x, tc12.y), vec2(0.0), vec2(1.0))).rgb * (w12.x * w12.y);
-    result += texture2D(tex, clamp(vec2(tc3.x,  tc12.y), vec2(0.0), vec2(1.0))).rgb * (w3.x  * w12.y);
-    result += texture2D(tex, clamp(vec2(tc12.x, tc3.y),  vec2(0.0), vec2(1.0))).rgb * (w12.x * w3.y);
-    return max(result, vec3(0.0));
+    float wt0  = w12.x * w0.y;
+    float wt1  = w0.x  * w12.y;
+    float wt2  = w12.x * w12.y;
+    float wt3  = w3.x  * w12.y;
+    float wt4  = w12.x * w3.y;
+    float wSum = wt0 + wt1 + wt2 + wt3 + wt4;
+
+    vec3 s0 = texture2D(tex, vec2(tc12.x, tc0.y)).rgb;
+    vec3 s1 = texture2D(tex, vec2(tc0.x,  tc12.y)).rgb;
+    vec3 s2 = texture2D(tex, vec2(tc12.x, tc12.y)).rgb;
+    vec3 s3 = texture2D(tex, vec2(tc3.x,  tc12.y)).rgb;
+    vec3 s4 = texture2D(tex, vec2(tc12.x, tc3.y)).rgb;
+
+    vec3 result = (s0 * wt0 + s1 * wt1 + s2 * wt2 + s3 * wt3 + s4 * wt4) / max(wSum, 0.0001);
+    vec3 localMin = min(s2, min(min(s0, s1), min(s3, s4)));
+    vec3 localMax = max(s2, max(max(s0, s1), max(s3, s4)));
+    return clamp(result, localMin - 0.015, localMax + 0.015);
   }
 
   vec3 sampleBest(sampler2D tex, vec2 uv) {
-    if (u_highDetail > 0.5 || u_upscaleStrength > 0.45) {
+    if (u_highDetail > 0.5 || u_upscaleStrength > 0.25) {
       return sampleCatmullRom(tex, uv);
     }
     return texture2D(tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
@@ -317,45 +335,37 @@ const FRAGMENT_SHADER_SRC = `
     vec2 uvC = clamp(uv + v * (1.0 - u_phase), vec2(0.0), vec2(1.0));
     vec3 pC = texture2D(u_prevTex, uvP).rgb;
     vec3 cC = texture2D(u_currTex, uvC).rgb;
-    // Slight neighborhood check improves structural lock on thin lines
     vec2 off = u_texelSize * 1.5;
     vec3 pN = texture2D(u_prevTex, clamp(uvP + off, vec2(0.0), vec2(1.0))).rgb;
     vec3 cN = texture2D(u_currTex, clamp(uvC + off, vec2(0.0), vec2(1.0))).rgb;
     return abs(luma(pC - cC)) * 0.7 + length(pC - cC) * 0.2 + abs(luma(pN - cN)) * 0.35;
   }
 
-  vec3 synthFrame(vec2 uv) {
-    if (u_enableInterp < 0.5) {
-      return sampleBest(u_currTex, uv);
-    }
-
+  vec2 estimateFlow(vec2 uv) {
     vec3 prev0 = texture2D(u_prevTex, uv).rgb;
     vec3 curr0 = texture2D(u_currTex, uv).rgb;
     float dt0 = luma(curr0) - luma(prev0);
 
-    // Coarse-scale gradient optical flow captures fast pans and moving vehicles
     vec2 cx = vec2(u_texelSize.x * 3.5, 0.0);
     vec2 cy = vec2(0.0, u_texelSize.y * 3.5);
-    float pgx = luma(texture2D(u_prevTex, uv + cx).rgb) - luma(texture2D(u_prevTex, uv - cx).rgb);
-    float pgy = luma(texture2D(u_prevTex, uv + cy).rgb) - luma(texture2D(u_prevTex, uv - cy).rgb);
-    float cgx = luma(texture2D(u_currTex, uv + cx).rgb) - luma(texture2D(u_currTex, uv - cx).rgb);
-    float cgy = luma(texture2D(u_currTex, uv + cy).rgb) - luma(texture2D(u_currTex, uv - cy).rgb);
+    float pgx = luma(texture2D(u_prevTex, clamp(uv + cx, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_prevTex, clamp(uv - cx, vec2(0.0), vec2(1.0))).rgb);
+    float pgy = luma(texture2D(u_prevTex, clamp(uv + cy, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_prevTex, clamp(uv - cy, vec2(0.0), vec2(1.0))).rgb);
+    float cgx = luma(texture2D(u_currTex, clamp(uv + cx, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_currTex, clamp(uv - cx, vec2(0.0), vec2(1.0))).rgb);
+    float cgy = luma(texture2D(u_currTex, clamp(uv + cy, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_currTex, clamp(uv - cy, vec2(0.0), vec2(1.0))).rgb);
 
     vec2 gCoarse = 0.5 * vec2(pgx + cgx, pgy + cgy);
-    vec2 maxShift = u_texelSize * 16.0;
-    vec2 vCoarse = clamp((-dt0 * gCoarse) / (dot(gCoarse, gCoarse) + 0.009) * (u_texelSize * 4.5), -maxShift, maxShift);
+    vec2 maxShift = u_texelSize * 14.0;
+    vec2 vCoarse = clamp((-dt0 * gCoarse) / (dot(gCoarse, gCoarse) + 0.01) * (u_texelSize * 4.2), -maxShift, maxShift);
 
-    // Fine-scale residual optical flow polish
     vec2 fx = vec2(u_texelSize.x * 1.25, 0.0);
     vec2 fy = vec2(0.0, u_texelSize.y * 1.25);
-    float fpgx = luma(texture2D(u_prevTex, uv + fx).rgb) - luma(texture2D(u_prevTex, uv - fx).rgb);
-    float fpgy = luma(texture2D(u_prevTex, uv + fy).rgb) - luma(texture2D(u_prevTex, uv - fy).rgb);
-    float fcgx = luma(texture2D(u_currTex, uv + fx).rgb) - luma(texture2D(u_currTex, uv - fx).rgb);
-    float fcgy = luma(texture2D(u_currTex, uv + fy).rgb) - luma(texture2D(u_currTex, uv - fy).rgb);
+    float fpgx = luma(texture2D(u_prevTex, clamp(uv + fx, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_prevTex, clamp(uv - fx, vec2(0.0), vec2(1.0))).rgb);
+    float fpgy = luma(texture2D(u_prevTex, clamp(uv + fy, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_prevTex, clamp(uv - fy, vec2(0.0), vec2(1.0))).rgb);
+    float fcgx = luma(texture2D(u_currTex, clamp(uv + fx, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_currTex, clamp(uv - fx, vec2(0.0), vec2(1.0))).rgb);
+    float fcgy = luma(texture2D(u_currTex, clamp(uv + fy, vec2(0.0), vec2(1.0))).rgb) - luma(texture2D(u_currTex, clamp(uv - fy, vec2(0.0), vec2(1.0))).rgb);
     vec2 gFine = 0.5 * vec2(fpgx + fcgx, fpgy + fcgy);
-    vec2 vFine = clamp((-dt0 * gFine) / (dot(gFine, gFine) + 0.012) * (u_texelSize * 1.8), -u_texelSize * 6.0, u_texelSize * 6.0);
+    vec2 vFine = clamp((-dt0 * gFine) / (dot(gFine, gFine) + 0.014) * (u_texelSize * 1.6), -u_texelSize * 5.0, u_texelSize * 5.0);
 
-    // Evaluate bidirectional SAD error across 4 motion hypotheses
     vec2 bestFlow = vec2(0.0);
     float bestErr = candError(uv, bestFlow);
 
@@ -363,7 +373,7 @@ const FRAGMENT_SHADER_SRC = `
     float e1 = candError(uv, v1);
     if (e1 < bestErr) { bestErr = e1; bestFlow = v1; }
 
-    vec2 v2 = vCoarse * 1.85;
+    vec2 v2 = vCoarse * 1.75;
     float e2 = candError(uv, v2);
     if (e2 < bestErr) { bestErr = e2; bestFlow = v2; }
 
@@ -371,51 +381,55 @@ const FRAGMENT_SHADER_SRC = `
     float e3 = candError(uv, v3);
     if (e3 < bestErr) { bestErr = e3; bestFlow = v3; }
 
-    // Forward-tracked bidirectional lookup using Catmull-Rom reconstruction
+    float coherence = smoothstep(0.24, 0.035, bestErr);
+    return bestFlow * coherence;
+  }
+
+  vec3 synthFrame(vec2 uv, out vec2 coherentCurrUv) {
+    if (u_enableInterp < 0.5) {
+      coherentCurrUv = uv;
+      return sampleBest(u_currTex, uv);
+    }
+
+    vec2 bestFlow = estimateFlow(uv);
     vec2 uvFromPrev = clamp(uv - bestFlow * u_phase, vec2(0.0), vec2(1.0));
     vec2 uvFromCurr = clamp(uv + bestFlow * (1.0 - u_phase), vec2(0.0), vec2(1.0));
+    coherentCurrUv = u_phase < 0.5 ? uvFromPrev : uvFromCurr;
 
     vec3 warpedPrev = sampleBest(u_prevTex, uvFromPrev);
     vec3 warpedCurr = sampleBest(u_currTex, uvFromCurr);
-
-    // Occlusion confidence weight prevents ghosting when objects reveal/hide background
-    float coherence = smoothstep(0.26, 0.035, bestErr);
+    float sad = abs(luma(warpedPrev - warpedCurr));
+    float occlusionTrust = smoothstep(0.22, 0.03, sad);
     vec3 blended = mix(warpedPrev, warpedCurr, u_phase);
     vec3 sharpNearest = u_phase < 0.5 ? warpedPrev : warpedCurr;
 
-    return mix(sharpNearest, blended, coherence * 0.9 + 0.1);
+    return mix(sharpNearest, blended, occlusionTrust * 0.92 + 0.08);
   }
 
   void main() {
     vec2 uv = clamp(v_texCoord, vec2(0.0), vec2(1.0));
-    vec3 center = synthFrame(uv);
+    vec2 baseUv;
+    vec3 center = synthFrame(uv, baseUv);
 
-    // Contrast-Adaptive Super-Resolution (CAS) + Noise-Gated Edge Reconstruction
+    // Highlight-Safe Contrast-Adaptive Super-Resolution (CAS)
     if (u_upscaleStrength > 0.01) {
       vec2 sx = vec2(u_texelSize.x, 0.0);
       vec2 sy = vec2(0.0, u_texelSize.y);
 
-      vec3 nL = texture2D(u_currTex, clamp(uv - sx, vec2(0.0), vec2(1.0))).rgb;
-      vec3 nR = texture2D(u_currTex, clamp(uv + sx, vec2(0.0), vec2(1.0))).rgb;
-      vec3 nU = texture2D(u_currTex, clamp(uv - sy, vec2(0.0), vec2(1.0))).rgb;
-      vec3 nD = texture2D(u_currTex, clamp(uv + sy, vec2(0.0), vec2(1.0))).rgb;
-
-      if (u_enableInterp > 0.5 && u_phase < 0.5) {
-        nL = mix(texture2D(u_prevTex, clamp(uv - sx, vec2(0.0), vec2(1.0))).rgb, nL, u_phase);
-        nR = mix(texture2D(u_prevTex, clamp(uv + sx, vec2(0.0), vec2(1.0))).rgb, nR, u_phase);
-        nU = mix(texture2D(u_prevTex, clamp(uv - sy, vec2(0.0), vec2(1.0))).rgb, nU, u_phase);
-        nD = mix(texture2D(u_prevTex, clamp(uv + sy, vec2(0.0), vec2(1.0))).rgb, nD, u_phase);
-      }
+      vec3 nL = texture2D(u_currTex, clamp(baseUv - sx, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nR = texture2D(u_currTex, clamp(baseUv + sx, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nU = texture2D(u_currTex, clamp(baseUv - sy, vec2(0.0), vec2(1.0))).rgb;
+      vec3 nD = texture2D(u_currTex, clamp(baseUv + sy, vec2(0.0), vec2(1.0))).rgb;
 
       vec3 crossBlur = (nL + nR + nU + nD) * 0.25;
       vec3 minRGB = min(min(nL, nR), min(nU, nD));
       vec3 maxRGB = max(max(nL, nR), max(nU, nD));
 
       if (u_highDetail > 0.5) {
-        vec3 d1 = texture2D(u_currTex, clamp(uv - sx - sy, vec2(0.0), vec2(1.0))).rgb;
-        vec3 d2 = texture2D(u_currTex, clamp(uv + sx - sy, vec2(0.0), vec2(1.0))).rgb;
-        vec3 d3 = texture2D(u_currTex, clamp(uv - sx + sy, vec2(0.0), vec2(1.0))).rgb;
-        vec3 d4 = texture2D(u_currTex, clamp(uv + sx + sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d1 = texture2D(u_currTex, clamp(baseUv - sx - sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d2 = texture2D(u_currTex, clamp(baseUv + sx - sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d3 = texture2D(u_currTex, clamp(baseUv - sx + sy, vec2(0.0), vec2(1.0))).rgb;
+        vec3 d4 = texture2D(u_currTex, clamp(baseUv + sx + sy, vec2(0.0), vec2(1.0))).rgb;
         crossBlur = crossBlur * 0.65 + (d1 + d2 + d3 + d4) * 0.0875;
         minRGB = min(minRGB, min(min(d1, d2), min(d3, d4)));
         maxRGB = max(maxRGB, max(max(d1, d2), max(d3, d4)));
@@ -424,34 +438,37 @@ const FRAGMENT_SHADER_SRC = `
       minRGB = min(minRGB, center);
       maxRGB = max(maxRGB, center);
 
+      float centerLum = luma(center);
       float lMin = luma(minRGB);
       float lMax = luma(maxRGB);
-      // CAS adaptive contrast weight boosts mid-contrast texture while protecting clipped highlights/shadows
       float casWeight = sqrt(clamp(min(lMin, 1.0 - lMax) / max(lMax, 0.0001), 0.0, 1.0));
+
+      // Protect specular highlights & deep shadows from clipping or amplifying block noise
+      float highlightProtect = smoothstep(0.98, 0.74, centerLum);
+      float shadowProtect = smoothstep(0.02, 0.14, centerLum);
 
       vec3 detail = center - crossBlur;
       float detailMag = abs(luma(detail));
-      // Noise coring gate ignores MPEG compression block noise in flat regions
-      float noiseGate = smoothstep(0.006, 0.034, detailMag);
+      float noiseGate = smoothstep(0.008, 0.036, detailMag);
 
-      float adaptiveGain = u_upscaleStrength * (0.7 + 0.95 * casWeight) * noiseGate;
+      float adaptiveGain = u_upscaleStrength * (0.42 + 0.62 * casWeight) * noiseGate * highlightProtect * shadowProtect;
       float lDetail = luma(detail);
-      vec3 reconstructed = center + vec3(lDetail) * adaptiveGain + (detail - vec3(lDetail)) * (adaptiveGain * 0.35);
+      vec3 reconstructed = center + vec3(lDetail) * adaptiveGain + (detail - vec3(lDetail)) * (adaptiveGain * 0.3);
 
-      // Tight anti-ringing envelope prevents halo artifacts around high-contrast edges
-      vec3 clamped = clamp(reconstructed, minRGB - 0.025, maxRGB + 0.025);
-      center = mix(reconstructed, clamped, 0.72);
+      // Strict anti-ringing envelope keeps clean anime/live-action lines without halos
+      vec3 clamped = clamp(reconstructed, minRGB - 0.012, maxRGB + 0.012);
+      center = mix(reconstructed, clamped, 0.85);
 
-      // Local micro-contrast clarity boost
+      // User clarity slider boost (only when explicitly elevated)
       if (u_clarity > 0.01) {
-        vec3 micro = center + (center - crossBlur) * (u_clarity * 0.42 * casWeight + u_clarity * 0.14);
-        center = clamp(micro, 0.0, 1.0);
+        vec3 micro = center + (center - crossBlur) * (u_clarity * 0.34 * casWeight * highlightProtect);
+        center = clamp(micro, minRGB - 0.02, maxRGB + 0.02);
       }
     }
 
     // Subtle filmic de-banding triangular dither breaks 8-bit dark-gradient macroblocking
-    float dither = fract(sin(dot(uv * u_srcDims, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    center += vec3(dither * (0.75 / 255.0));
+    float dither = fract(sin(dot(uv * 256.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    center += vec3(dither * (0.6 / 255.0));
 
     // Precision linear color grade
     vec3 color = center * u_exposure;
@@ -901,14 +918,12 @@ export class VideoEnhanceEngine {
     );
 
     const g = opts.grade;
-    const exposureMul = opts.bypassAllEdits ? 1 : Math.max(0.25, 1 + g.exposure * 0.014);
+    const exposureMul = opts.bypassAllEdits ? 1 : Math.max(0.25, 1 + g.exposure * 0.012);
     const contrastMul = opts.bypassAllEdits
       ? 1
-      : Math.max(0.5, (g.contrast + clarityVal * 0.08) / 100);
+      : Math.max(0.5, (g.contrast + clarityVal * 0.05) / 100);
     const satMul = opts.bypassAllEdits ? 1 : Math.max(0, g.saturation / 100);
-    const clarityNormalized = opts.bypassAllEdits
-      ? 0
-      : Math.max(clarityVal / 100, metrics.upscaleStrength * 0.35);
+    const clarityNormalized = opts.bypassAllEdits ? 0 : Math.max(0, clarityVal / 100);
 
     gl.uniform1f(u.exposure, exposureMul);
     gl.uniform1f(u.contrast, contrastMul);
@@ -942,34 +957,28 @@ export interface WebCodecsExportSupport {
   supported: boolean;
   videoCodec: string;
   muxerVideoCodec: "V_VP9" | "V_VP8";
-  hardwareAccelerated: boolean;
+  hardwareAcceleration: "prefer-hardware" | "no-preference" | "prefer-software";
   videoBitsPerSecond: number;
   decodeRate: number;
+  useVariableBitrate: boolean;
 }
 
-export async function probeOptimalExportConfig(params: {
+export async function probeOptimalExportConfigs(params: {
   width: number;
   height: number;
   fps: number;
   targetBitsPerSecond: number;
   profile: DeviceHardwareProfile;
-}): Promise<WebCodecsExportSupport> {
+}): Promise<WebCodecsExportSupport[]> {
   const { width, height, fps, targetBitsPerSecond, profile } = params;
 
   if (!profile.supportsWebCodecs || typeof VideoEncoder === "undefined") {
-    return {
-      supported: false,
-      videoCodec: "vp8",
-      muxerVideoCodec: "V_VP8",
-      hardwareAccelerated: false,
-      videoBitsPerSecond: targetBitsPerSecond,
-      decodeRate: 1,
-    };
+    return [];
   }
 
   const adjustedBitrate =
     profile.platform === "mobile" && profile.gpuTier === "compact"
-      ? Math.round(targetBitsPerSecond * 0.78)
+      ? Math.round(targetBitsPerSecond * 0.88)
       : targetBitsPerSecond;
 
   const decodeRate =
@@ -981,50 +990,90 @@ export async function probeOptimalExportConfig(params: {
         ? 1.5
         : 1.0;
 
-  const vp9Level = width >= 3840 ? "vp09.00.50.08" : "vp09.00.41.08";
+  const maxDim = Math.max(width, height);
+  const vp9Candidates =
+    maxDim >= 3840
+      ? ["vp09.00.51.08", "vp09.00.50.08", "vp09.00.41.08"]
+      : maxDim >= 1920 || fps >= 60
+        ? ["vp09.00.41.08", "vp09.00.40.08", "vp09.00.50.08"]
+        : ["vp09.00.31.08", "vp09.00.40.08", "vp09.00.41.08"];
+
   const attempts: Array<{
     codec: string;
     muxerCodec: "V_VP9" | "V_VP8";
-    hw: "prefer-hardware" | "no-preference";
-  }> = [
-    { codec: vp9Level, muxerCodec: "V_VP9", hw: "prefer-hardware" },
-    { codec: "vp8", muxerCodec: "V_VP8", hw: "prefer-hardware" },
-    { codec: vp9Level, muxerCodec: "V_VP9", hw: "no-preference" },
-    { codec: "vp8", muxerCodec: "V_VP8", hw: "no-preference" },
-  ];
+    hw: "prefer-hardware" | "no-preference" | "prefer-software";
+  }> = [];
+
+  if (profile.platform === "desktop") {
+    attempts.push({ codec: vp9Candidates[0], muxerCodec: "V_VP9", hw: "prefer-hardware" });
+  }
+  for (const vp9 of vp9Candidates) {
+    attempts.push({ codec: vp9, muxerCodec: "V_VP9", hw: "no-preference" });
+  }
+  for (const vp9 of vp9Candidates) {
+    attempts.push({ codec: vp9, muxerCodec: "V_VP9", hw: "prefer-software" });
+  }
+  attempts.push({ codec: "vp8", muxerCodec: "V_VP8", hw: "no-preference" });
+  attempts.push({ codec: "vp8", muxerCodec: "V_VP8", hw: "prefer-software" });
+
+  const supportedConfigs: WebCodecsExportSupport[] = [];
+  const seenKeys = new Set<string>();
 
   for (const attempt of attempts) {
-    try {
-      const check = await VideoEncoder.isConfigSupported({
-        codec: attempt.codec,
-        width,
-        height,
-        bitrate: adjustedBitrate,
-        framerate: fps,
-        latencyMode: "quality",
-        hardwareAcceleration: attempt.hw,
-      });
-      if (check.supported) {
-        return {
-          supported: true,
-          videoCodec: attempt.codec,
-          muxerVideoCodec: attempt.muxerCodec,
-          hardwareAccelerated: attempt.hw === "prefer-hardware",
-          videoBitsPerSecond: adjustedBitrate,
-          decodeRate,
+    const key = `${attempt.codec}|${attempt.hw}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    for (const tryVbr of [true, false]) {
+      try {
+        const cfg: VideoEncoderConfig = {
+          codec: attempt.codec,
+          width,
+          height,
+          bitrate: adjustedBitrate,
+          framerate: fps,
+          latencyMode: "quality",
+          hardwareAcceleration: attempt.hw,
+          ...(tryVbr ? { bitrateMode: "variable" as const } : {}),
         };
+        const check = await VideoEncoder.isConfigSupported(cfg);
+        if (check.supported) {
+          supportedConfigs.push({
+            supported: true,
+            videoCodec: attempt.codec,
+            muxerVideoCodec: attempt.muxerCodec,
+            hardwareAcceleration: attempt.hw,
+            videoBitsPerSecond: adjustedBitrate,
+            decodeRate,
+            useVariableBitrate: tryVbr,
+          });
+          break;
+        }
+      } catch {
+        // Retry without bitrateMode or advance to next codec
       }
-    } catch {
-      // Try next codec candidate
     }
   }
 
+  return supportedConfigs;
+}
+
+export async function probeOptimalExportConfig(params: {
+  width: number;
+  height: number;
+  fps: number;
+  targetBitsPerSecond: number;
+  profile: DeviceHardwareProfile;
+}): Promise<WebCodecsExportSupport> {
+  const list = await probeOptimalExportConfigs(params);
+  if (list.length > 0) return list[0];
   return {
     supported: false,
     videoCodec: "vp8",
     muxerVideoCodec: "V_VP8",
-    hardwareAccelerated: false,
-    videoBitsPerSecond: adjustedBitrate,
+    hardwareAcceleration: "no-preference",
+    videoBitsPerSecond: params.targetBitsPerSecond,
     decodeRate: 1,
+    useVariableBitrate: false,
   };
 }

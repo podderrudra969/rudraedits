@@ -45,7 +45,7 @@ import { Muxer, ArrayBufferTarget } from "webm-muxer";
 import {
   VideoEnhanceEngine,
   detectDeviceProfile,
-  probeOptimalExportConfig,
+  probeOptimalExportConfigs,
   type ClipEnhancementMetrics,
 } from "../lib/videoEnhanceEngine";
 import { LiquidGlassThemeSlider } from "@/components/ui/liquid-glass-theme-slider";
@@ -170,11 +170,11 @@ interface ExportQualityPreset {
 }
 
 const EXPORT_QUALITY_PRESETS: ExportQualityPreset[] = [
-  { id: "720p-30", label: "720p 30fps", shortLabel: "720p 30fps", resolution: "1280x720", width: 1280, height: 720, fps: 30, videoBitsPerSecond: 6_000_000 },
-  { id: "720p-60", label: "720p 60fps", shortLabel: "720p 60fps", resolution: "1280x720", width: 1280, height: 720, fps: 60, videoBitsPerSecond: 9_000_000 },
-  { id: "1080p-30", label: "1080p 30fps", shortLabel: "1080p 30fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 30, videoBitsPerSecond: 12_000_000 },
-  { id: "1080p-60", label: "1080p 60fps", shortLabel: "1080p 60fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 60, videoBitsPerSecond: 18_000_000 },
-  { id: "4k-30", label: "4K 30fps", shortLabel: "4K 30fps", resolution: "3840x2160", width: 3840, height: 2160, fps: 30, videoBitsPerSecond: 28_000_000 },
+  { id: "720p-30", label: "720p 30fps", shortLabel: "720p 30fps", resolution: "1280x720", width: 1280, height: 720, fps: 30, videoBitsPerSecond: 10_000_000 },
+  { id: "720p-60", label: "720p 60fps", shortLabel: "720p 60fps", resolution: "1280x720", width: 1280, height: 720, fps: 60, videoBitsPerSecond: 14_000_000 },
+  { id: "1080p-30", label: "1080p 30fps", shortLabel: "1080p 30fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 30, videoBitsPerSecond: 18_000_000 },
+  { id: "1080p-60", label: "1080p 60fps", shortLabel: "1080p 60fps", resolution: "1920x1080", width: 1920, height: 1080, fps: 60, videoBitsPerSecond: 26_000_000 },
+  { id: "4k-30", label: "4K 30fps", shortLabel: "4K 30fps", resolution: "3840x2160", width: 3840, height: 2160, fps: 30, videoBitsPerSecond: 42_000_000 },
 ];
 
 interface EditorWorkspaceProps {
@@ -696,7 +696,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       if (!canvas) return;
       const ctx = canvas.getContext("2d", {
         alpha: false,
-        willReadFrequently: Boolean(targetCanvas),
+        willReadFrequently: false,
       });
       if (!ctx) return;
 
@@ -858,14 +858,16 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             : 1;
         const totalScale = ((bypassEdits ? 100 : clip.scale) / 100) * kenBurns;
 
-        const coverRatio = Math.max(W / srcW, H / srcH) * totalScale;
-        const drawW = srcW * coverRatio;
-        const drawH = srcH * coverRatio;
+        const fitRatio = Math.min(W / srcW, H / srcH) * totalScale;
+        const drawW = srcW * fitRatio;
+        const drawH = srcH * fitRatio;
         const dx = (W - drawW) / 2;
         const dy = (H - drawH) / 2;
 
-        const targetEngineW = Math.max(320, Math.min(W, Math.round(drawW)));
-        const targetEngineH = Math.max(180, Math.min(H, Math.round(drawH)));
+        const maxTex = deviceProfile.maxTextureSize || 4096;
+        const engineCap = Math.min(1, maxTex / Math.max(1, drawW, drawH));
+        const targetEngineW = Math.max(16, Math.round(drawW * engineCap));
+        const targetEngineH = Math.max(16, Math.round(drawH * engineCap));
         const selectedExport = exportPresetRef.current;
         const sourceTimelineSec = Math.max(0, clip.trimOffsetSec + localTime);
         const enhancedResult = activeEngine?.renderEnhancedSource({
@@ -876,8 +878,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           sourceHeight: srcH,
           canvasWidth: targetEngineW,
           canvasHeight: targetEngineH,
-          targetQualityWidth: selectedExport.width,
-          targetQualityHeight: selectedExport.height,
+          targetQualityWidth: Math.max(selectedExport.width, Math.round(drawW)),
+          targetQualityHeight: Math.max(selectedExport.height, Math.round(drawH)),
           targetFps: selectedExport.fps,
           sourceTimelineSec,
           declaredFps: clipAsset?.fps,
@@ -1736,33 +1738,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     };
 
     try {
-      exportCanvas = document.createElement("canvas");
-      exportCanvas.width = chosenPreset.width;
-      exportCanvas.height = chosenPreset.height;
-      exportCanvas.style.cssText =
-        "position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none;";
-      document.body.appendChild(exportCanvas);
-      exportCanvas.getContext("2d", {
-        alpha: false,
-        willReadFrequently: true,
-      });
-
-      const previewCtx = previewCanvas.getContext("2d", { alpha: false });
-      const paintExportFrame = (tSec: number, updatePreview = true) => {
-        if (!exportCanvas) return;
-        renderFrame(tSec, true, exportCanvas);
-        if (updatePreview && previewCtx) {
-          previewCtx.drawImage(
-            exportCanvas,
-            0,
-            0,
-            previewCanvas.width,
-            previewCanvas.height
-          );
-        }
-      };
-
-      // Pre-decode all clips cleanly at starting trim offsets
+      // Pre-decode all clips cleanly at starting trim offsets so source natural dimensions are known
       syncMediaAtTime(0, false, 1, true);
       const initialWaiters: Promise<void>[] = [];
       for (const clip of clipsRef.current) {
@@ -1777,11 +1753,81 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       }
       await Promise.all(initialWaiters);
 
-      // Probe local device hardware capabilities + check WebCodecs (VideoEncoder + Opus AudioEncoder)
-      const [codecConfig, mixedAudioBuffer] = await Promise.all([
-        probeOptimalExportConfig({
-          width: chosenPreset.width,
-          height: chosenPreset.height,
+      // Preserve square/portrait aspect ratios cleanly at full selected quality (no forced 16:9 cropping)
+      let exportWidth = chosenPreset.width;
+      let exportHeight = chosenPreset.height;
+      const primaryClip =
+        clipsRef.current.find((c) => c.trackId === "track-v1" && (c.type === "video" || c.type === "image")) ??
+        clipsRef.current.find((c) => c.type === "video" || c.type === "image");
+      if (primaryClip) {
+        let pW = 0;
+        let pH = 0;
+        if (primaryClip.type === "video") {
+          const v = videoPoolRef.current.get(primaryClip.id)?.el;
+          if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+            pW = v.videoWidth;
+            pH = v.videoHeight;
+          }
+        } else if (primaryClip.type === "image") {
+          const im = imageCacheRef.current.get(primaryClip.assetId);
+          if (im && im.naturalWidth > 0 && im.naturalHeight > 0) {
+            pW = im.naturalWidth;
+            pH = im.naturalHeight;
+          }
+        }
+        if (pW > 0 && pH > 0) {
+          const srcAspect = pW / pH;
+          if (srcAspect < 1.25) {
+            const shortSide = chosenPreset.height;
+            const longMax = chosenPreset.width;
+            exportWidth = shortSide;
+            exportHeight = Math.min(
+              longMax,
+              Math.max(360, Math.round(shortSide / Math.max(0.45, srcAspect) / 2) * 2)
+            );
+          }
+        }
+      }
+
+      exportCanvas = document.createElement("canvas");
+      exportCanvas.width = exportWidth;
+      exportCanvas.height = exportHeight;
+      exportCanvas.style.cssText =
+        "position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none;";
+      document.body.appendChild(exportCanvas);
+      exportCanvas.getContext("2d", {
+        alpha: false,
+        willReadFrequently: false,
+      });
+
+      const previewCtx = previewCanvas.getContext("2d", { alpha: false });
+      const paintExportFrame = (tSec: number, updatePreview = true) => {
+        if (!exportCanvas) return;
+        renderFrame(tSec, true, exportCanvas);
+        if (updatePreview && previewCtx) {
+          previewCtx.fillStyle = "#050507";
+          previewCtx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+          const pvRatio = Math.min(
+            previewCanvas.width / exportCanvas.width,
+            previewCanvas.height / exportCanvas.height
+          );
+          const pvW = exportCanvas.width * pvRatio;
+          const pvH = exportCanvas.height * pvRatio;
+          previewCtx.drawImage(
+            exportCanvas,
+            (previewCanvas.width - pvW) / 2,
+            (previewCanvas.height - pvH) / 2,
+            pvW,
+            pvH
+          );
+        }
+      };
+
+      // Probe all WebCodecs VP9/VP8 configs (trying both aspect-matched and fallback dimensions if 4K portrait exceeds HW ceiling)
+      let [codecConfigs, mixedAudioBuffer] = await Promise.all([
+        probeOptimalExportConfigs({
+          width: exportWidth,
+          height: exportHeight,
           fps: chosenPreset.fps,
           targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
           profile: deviceProfile,
@@ -1789,8 +1835,22 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         renderTimelineAudioBuffer(exportEnd),
       ]);
 
+      if (codecConfigs.length === 0 && (exportWidth !== chosenPreset.width || exportHeight !== chosenPreset.height)) {
+        exportWidth = chosenPreset.width;
+        exportHeight = chosenPreset.height;
+        exportCanvas.width = exportWidth;
+        exportCanvas.height = exportHeight;
+        codecConfigs = await probeOptimalExportConfigs({
+          width: exportWidth,
+          height: exportHeight,
+          fps: chosenPreset.fps,
+          targetBitsPerSecond: chosenPreset.videoBitsPerSecond,
+          profile: deviceProfile,
+        });
+      }
+
       let canEncodeAudio = false;
-      if (codecConfig.supported && mixedAudioBuffer && typeof AudioEncoder !== "undefined") {
+      if (codecConfigs.length > 0 && mixedAudioBuffer && typeof AudioEncoder !== "undefined") {
         try {
           const audCheck = await AudioEncoder.isConfigSupported({
             codec: "opus",
@@ -1806,15 +1866,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
       let webCodecsSucceeded = false;
 
-      if (codecConfig.supported && !exportCancelledRef.current) {
+      for (const codecConfig of codecConfigs) {
+        if (webCodecsSucceeded || exportCancelledRef.current) break;
+
+        exportEnhanceEngineRef.current?.clearAllSlots();
+        let encoderError = false;
+        let audioEncoderError = false;
+
         try {
           const target = new ArrayBufferTarget();
           const muxer = new Muxer({
             target,
             video: {
               codec: codecConfig.muxerVideoCodec,
-              width: chosenPreset.width,
-              height: chosenPreset.height,
+              width: exportWidth,
+              height: exportHeight,
               frameRate: chosenPreset.fps,
             },
             audio: canEncodeAudio
@@ -1827,7 +1893,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             firstTimestampBehavior: "offset",
           });
 
-          let encoderError = false;
           videoEncoder = new VideoEncoder({
             output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
             error: () => {
@@ -1835,23 +1900,23 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             },
           });
 
-          videoEncoder.configure({
+          const encCfg: VideoEncoderConfig = {
             codec: codecConfig.videoCodec,
-            width: chosenPreset.width,
-            height: chosenPreset.height,
+            width: exportWidth,
+            height: exportHeight,
             bitrate: codecConfig.videoBitsPerSecond,
             framerate: chosenPreset.fps,
             latencyMode: "quality",
-            hardwareAcceleration: codecConfig.hardwareAccelerated
-              ? "prefer-hardware"
-              : "no-preference",
-          });
+            hardwareAcceleration: codecConfig.hardwareAcceleration,
+            ...(codecConfig.useVariableBitrate ? { bitrateMode: "variable" as const } : {}),
+          };
+          videoEncoder.configure(encCfg);
 
           if (canEncodeAudio) {
             audioEncoder = new AudioEncoder({
               output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
               error: () => {
-                encoderError = true;
+                audioEncoderError = true;
               },
             });
             audioEncoder.configure({
@@ -1907,7 +1972,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 const hasDuration = Number.isFinite(vid.duration) && vid.duration > 0.1;
                 const maxSafeVidTime = hasDuration ? Math.max(0, vid.duration - 0.04) : rawTarget;
                 const targetSrcTime = Math.min(rawTarget, maxSafeVidTime);
-                // Keep decoder ~1 source frame ahead when boosting low-FPS clips so [prev, curr] always brackets targetSrcTime
                 const lookaheadPad = srcFps < fps - 1.5 ? (1 / Math.max(10, srcFps)) * 0.85 : 0;
                 const desiredDecodeTime = Math.min(targetSrcTime + lookaheadPad, maxSafeVidTime);
 
@@ -1942,7 +2006,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                     );
                   });
                 } else if (vid.currentTime > desiredDecodeTime + 0.12 && !vid.paused) {
-                  // Only pause if decoder gets comfortably ahead of our 1-frame lookahead window
                   vid.pause();
                 }
               }
@@ -1951,7 +2014,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
             paintExportFrame(tSec, frameIdx % previewModulo === 0 || frameIdx === totalFrames - 1);
 
-            // Prevent GPU memory spikes by draining encoder queue smoothly
             while (
               videoEncoder.encodeQueueSize >= 5 &&
               !exportCancelledRef.current &&
@@ -1982,7 +2044,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             }
           }
 
-          // Pause all clips after video frame loop finishes
           for (const entry of videoPoolRef.current.values()) {
             if (!entry.el.paused) entry.el.pause();
           }
@@ -1990,40 +2051,43 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           if (!exportCancelledRef.current && !encoderError) {
             await videoEncoder.flush();
 
-            // Encode mixed 48kHz stereo audio buffer in 20ms (960-sample) Opus frames
-            if (audioEncoder && mixedAudioBuffer) {
-              const ch0 = mixedAudioBuffer.getChannelData(0);
-              const ch1 =
-                mixedAudioBuffer.numberOfChannels > 1
-                  ? mixedAudioBuffer.getChannelData(1)
-                  : ch0;
-              const chunkFrames = 960;
-              const totalAudioFrames = mixedAudioBuffer.length;
+            if (audioEncoder && mixedAudioBuffer && !audioEncoderError) {
+              try {
+                const ch0 = mixedAudioBuffer.getChannelData(0);
+                const ch1 =
+                  mixedAudioBuffer.numberOfChannels > 1
+                    ? mixedAudioBuffer.getChannelData(1)
+                    : ch0;
+                const chunkFrames = 960;
+                const totalAudioFrames = mixedAudioBuffer.length;
 
-              for (let sampleOffset = 0; sampleOffset < totalAudioFrames; sampleOffset += chunkFrames) {
-                if (exportCancelledRef.current || encoderError) break;
-                const count = Math.min(chunkFrames, totalAudioFrames - sampleOffset);
-                const planar = new Float32Array(count * 2);
-                planar.set(ch0.subarray(sampleOffset, sampleOffset + count), 0);
-                planar.set(ch1.subarray(sampleOffset, sampleOffset + count), count);
+                for (let sampleOffset = 0; sampleOffset < totalAudioFrames; sampleOffset += chunkFrames) {
+                  if (exportCancelledRef.current || encoderError || audioEncoderError) break;
+                  const count = Math.min(chunkFrames, totalAudioFrames - sampleOffset);
+                  const planar = new Float32Array(count * 2);
+                  planar.set(ch0.subarray(sampleOffset, sampleOffset + count), 0);
+                  planar.set(ch1.subarray(sampleOffset, sampleOffset + count), count);
 
-                const audioData = new AudioData({
-                  format: "f32-planar",
-                  sampleRate: 48000,
-                  numberOfFrames: count,
-                  numberOfChannels: 2,
-                  timestamp: Math.round((sampleOffset / 48000) * 1_000_000),
-                  data: planar,
-                });
-                audioEncoder.encode(audioData);
-                audioData.close();
+                  const audioData = new AudioData({
+                    format: "f32-planar",
+                    sampleRate: 48000,
+                    numberOfFrames: count,
+                    numberOfChannels: 2,
+                    timestamp: Math.round((sampleOffset / 48000) * 1_000_000),
+                    data: planar,
+                  });
+                  audioEncoder.encode(audioData);
+                  audioData.close();
 
-                if (audioEncoder.encodeQueueSize >= 16) {
-                  await new Promise((r) => setTimeout(r, 4));
+                  if (audioEncoder.encodeQueueSize >= 16) {
+                    await new Promise((r) => setTimeout(r, 4));
+                  }
                 }
-              }
-              if (!exportCancelledRef.current && !encoderError) {
-                await audioEncoder.flush();
+                if (!exportCancelledRef.current && !encoderError && !audioEncoderError) {
+                  await audioEncoder.flush();
+                }
+              } catch {
+                // Keep crisp encoded video even if browser AudioEncoder hits a quirk
               }
             }
 
@@ -2055,7 +2119,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         }
       }
 
-      // Universal GPU-enhanced MediaRecorder fallback (runs if browser lacks WebCodecs or codec refused)
+      // Universal GPU-enhanced MediaRecorder fallback (runs only if WebCodecs is unavailable)
       if (!webCodecsSucceeded && !exportCancelledRef.current) {
         audioGraph = ensureAudioGraph();
         if (audioGraph) {
@@ -2088,8 +2152,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
         const hasAudioTrack = audioTracks.length > 0;
         const candidates = hasAudioTrack
-          ? ["video/webm;codecs=vp8,opus", "video/webm", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8"]
-          : ["video/webm;codecs=vp8", "video/webm", "video/webm;codecs=vp9"];
+          ? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/webm;codecs=vp9"]
+          : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
         const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m));
 
         try {
