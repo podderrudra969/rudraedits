@@ -853,6 +853,9 @@
   gap: 14px;
   margin-top: 14px;
 }
+.sanctuary-cards-pair > .sanctuary-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .sanctuary-cards-pair .sanctuary-card-fr {
   flex: 0 0 auto;
   height: auto;

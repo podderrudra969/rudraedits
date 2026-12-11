@@ -19,6 +19,86 @@ const SUPPORT_EMAIL = "podderrudra969@gmail.com";
 
 const FALLBACK_VAULT_VIDEOS: StudioAsset[] = [
   {
+    id: "asset-rudra-m4-garage",
+    name: "BMW M4 Garage Cut (60fps).mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Video_by_rudra_edits_web2f5_09699d6d.mp4",
+    sizeBytes: 3_072_029,
+    durationSec: 11.35,
+    resolution: "1080x1920",
+    fps: 60,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Lead",
+    uploadedAt: "2026-12-11T10:18:00.000Z",
+    isDefault: true,
+  },
+  {
+    id: "asset-rudra-tokyo-scenic",
+    name: "Tokyo Skyline Anime Scenic (60fps).mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Video_by_rudra_edits_web1b7_19352b7b.mp4",
+    sizeBytes: 29_550_951,
+    durationSec: 15.3,
+    resolution: "1080x1920",
+    fps: 60,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Lead",
+    uploadedAt: "2026-12-11T10:18:01.000Z",
+    isDefault: true,
+  },
+  {
+    id: "asset-rudra-stance-meet",
+    name: "Stance & Track Meet Edit (60fps).mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Video_by_rudra_edits_web1g7_3dde43d2.mp4",
+    sizeBytes: 5_743_030,
+    durationSec: 17.49,
+    resolution: "720x1280",
+    fps: 60,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Lead",
+    uploadedAt: "2026-12-11T10:18:02.000Z",
+    isDefault: true,
+  },
+  {
+    id: "asset-rudra-qingyao-floral",
+    name: "Emma Veil x Qingyao Floral Edit.mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Video_by_rudra_edits_web2d5_21c885f1.mp4",
+    sizeBytes: 2_923_829,
+    durationSec: 15.34,
+    resolution: "1080x1080",
+    fps: 30,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Lead",
+    uploadedAt: "2026-12-11T10:18:03.000Z",
+    isDefault: true,
+  },
+  {
+    id: "asset-rudra-night-meet",
+    name: "Midnight Garage Supercars Meet.mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Video_by_rudra_edits_web3c6_09c192c3.mp4",
+    sizeBytes: 5_341_636,
+    durationSec: 8.43,
+    resolution: "1920x1080",
+    fps: 30,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Lead",
+    uploadedAt: "2026-12-11T10:18:04.000Z",
+    isDefault: true,
+  },
+  {
     id: "asset-edit-055135",
     name: "VID_20261022_055135_917.mp4",
     type: "video",
@@ -532,6 +612,11 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
   const motionVideos = useMemo(() => {
     const source = vaultVideos && vaultVideos.length > 0 ? vaultVideos : FALLBACK_VAULT_VIDEOS;
     const preferredOrder = [
+      "asset-rudra-m4-garage",
+      "asset-rudra-tokyo-scenic",
+      "asset-rudra-stance-meet",
+      "asset-rudra-qingyao-floral",
+      "asset-rudra-night-meet",
       "asset-edit-055135",
       "asset-tycee-montagem-blue",
       "asset-vogueworld-hollywood",
@@ -857,7 +942,8 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                         {actionLabel} ↗
                       </button>
                       <span>
-                        0{idx + 1} / 0{motionVideos.length}
+                        {String(idx + 1).padStart(2, "0")} /{" "}
+                        {String(motionVideos.length).padStart(2, "0")}
                       </span>
                     </div>
                   </div>
@@ -948,7 +1034,8 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                           Open Vault ↗
                         </button>
                         <span>
-                          0{overallIdx + 1} / 0{motionVideos.length}
+                          {String(overallIdx + 1).padStart(2, "0")} /{" "}
+                          {String(motionVideos.length).padStart(2, "0")}
                         </span>
                       </div>
                     </div>

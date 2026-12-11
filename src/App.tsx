@@ -585,7 +585,7 @@ export default function App() {
             isActive={route === "overview"}
             skipPreloader={initialRouteAtLoad !== "overview"}
             getRestoreScrollY={getSavedOverviewScrollY}
-            assetCount={roomState?.assets.length ?? 5}
+            assetCount={roomState?.assets.length ?? 10}
             collaboratorCount={(roomState?.collaborators.length ?? 1)}
             vaultVideos={roomState?.assets.filter((a) => a.type === "video")}
             onOpenEditor={openEditor}
