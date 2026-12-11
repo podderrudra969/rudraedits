@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 
 concurrency:
   group: "pages"
@@ -79,6 +80,55 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Wait for legacy GitHub Pages branch build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node -e '
+            const token = process.env.GH_TOKEN;
+            const repo = "${{ github.repository }}";
+            const headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": `Bearer ${token}`,
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "rudra-pages-deploy"
+            };
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            (async () => {
+              await fetch(`https://api.github.com/repos/${repo}/pages`, {
+                method: "PUT",
+                headers,
+                body: JSON.stringify({ build_type: "workflow" }),
+              }).catch(() => {});
+
+              const deadline = Date.now() + 180_000;
+              while (Date.now() < deadline) {
+                const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=25`, { headers });
+                if (!res.ok) break;
+                const data = await res.json();
+                const legacyRuns = (data.workflow_runs || []).filter(
+                  (r) =>
+                    (r.name === "pages build and deployment" || (r.path || "").includes("pages-build-deployment")) &&
+                    r.status !== "completed"
+                );
+                if (legacyRuns.length === 0) {
+                  await sleep(3000);
+                  break;
+                }
+                for (const r of legacyRuns) {
+                  console.log(`Waiting for legacy pages run ${r.id} (${r.status})...`);
+                  await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
+                    method: "POST",
+                    headers,
+                  }).catch(() => {});
+                }
+                await sleep(4000);
+              }
+            })().catch((err) => {
+              console.warn("Legacy pages wait warning:", err);
+            });
+          '
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
