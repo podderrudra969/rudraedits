@@ -284,6 +284,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   >(new Map());
   const glowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const clarityCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoHostRef = useRef<HTMLDivElement | null>(null);
   const lastFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hasLastFrameRef = useRef(false);
   const exportLastFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -407,12 +408,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             existing.el.pause();
             existing.el.removeAttribute("src");
             existing.el.load();
+            existing.el.remove();
           }
           const vid = document.createElement("video");
           vid.crossOrigin = "anonymous";
           vid.preload = "auto";
           vid.playsInline = true;
           vid.muted = true;
+          vid.className = "w-0.5 h-0.5 block";
+          if (videoHostRef.current) {
+            videoHostRef.current.appendChild(vid);
+          }
 
           const redrawIfCurrent = () => {
             if (!isPlayingRef.current && !isExportingRef.current) {
@@ -442,6 +448,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             assetId: clip.assetId,
             url: resolvedUrl,
           });
+        } else if (videoHostRef.current && existing.el.parentElement !== videoHostRef.current) {
+          videoHostRef.current.appendChild(existing.el);
         }
       } else if (clip.type === "audio") {
         activeAudioClipIds.add(clip.id);
@@ -472,6 +480,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         entry.el.pause();
         entry.el.removeAttribute("src");
         entry.el.load();
+        entry.el.remove();
         videoPoolRef.current.delete(clipId);
       }
     }
@@ -492,6 +501,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         entry.el.pause();
         entry.el.removeAttribute("src");
         entry.el.load();
+        entry.el.remove();
       }
       videoPoolRef.current.clear();
       for (const entry of audioPoolRef.current.values()) {
@@ -1638,12 +1648,13 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
-  // Wait monotonically until a playing video element advances to targetSrcTime while ingesting decoded frames
+  // Wait deterministically until a video element decodes up to targetSrcTime, then pause immediately so slow GPU/encoder passes never overshoot source frames
   const waitUntilVideoReaches = (
     vid: HTMLVideoElement,
     targetSrcTime: number,
     timeoutMs = 800,
-    onTick?: () => void
+    onFrameDecoded?: (mediaTimeSec: number) => void,
+    pauseOnReach = true
   ): Promise<void> => {
     return new Promise((resolve) => {
       const clampedTarget =
@@ -1651,39 +1662,91 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           ? Math.min(targetSrcTime, Math.max(0, vid.duration - 0.04))
           : targetSrcTime;
 
-      onTick?.();
-      if (vid.currentTime >= clampedTarget - 0.004 || vid.ended) {
+      onFrameDecoded?.(vid.currentTime);
+      if (vid.currentTime >= clampedTarget - 0.002 || vid.ended) {
+        if (pauseOnReach && !vid.paused) vid.pause();
         resolve();
         return;
       }
 
       let settled = false;
       let rafId = 0;
-      const finish = () => {
+      let vfcId = 0;
+
+      const rVfc = (
+        vid as HTMLVideoElement & {
+          requestVideoFrameCallback?: (
+            cb: (now: number, meta: { mediaTime: number }) => void
+          ) => number;
+          cancelVideoFrameCallback?: (id: number) => void;
+        }
+      ).requestVideoFrameCallback;
+      const cancelVfc = (
+        vid as HTMLVideoElement & {
+          cancelVideoFrameCallback?: (id: number) => void;
+        }
+      ).cancelVideoFrameCallback;
+
+      const finish = (reportedTime?: number) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         if (rafId) cancelAnimationFrame(rafId);
-        vid.removeEventListener("timeupdate", check);
-        vid.removeEventListener("ended", finish);
-        onTick?.();
+        if (vfcId && typeof cancelVfc === "function") {
+          try {
+            cancelVfc.call(vid, vfcId);
+          } catch {
+            // ignore
+          }
+        }
+        vid.removeEventListener("timeupdate", checkTime);
+        vid.removeEventListener("ended", onEnded);
+        if (pauseOnReach && !vid.paused) vid.pause();
+        onFrameDecoded?.(typeof reportedTime === "number" ? reportedTime : vid.currentTime);
         resolve();
       };
 
-      const check = () => {
+      const onEnded = () => finish(vid.currentTime);
+
+      const checkTime = () => {
         if (settled) return;
-        onTick?.();
-        if (vid.currentTime >= clampedTarget - 0.004 || vid.ended || exportCancelledRef.current) {
-          finish();
+        const t = vid.currentTime;
+        onFrameDecoded?.(t);
+        if (t >= clampedTarget - 0.002 || vid.ended || exportCancelledRef.current) {
+          finish(t);
           return;
         }
-        rafId = requestAnimationFrame(check);
+        rafId = requestAnimationFrame(checkTime);
       };
 
-      const timer = setTimeout(finish, timeoutMs);
-      vid.addEventListener("timeupdate", check);
-      vid.addEventListener("ended", finish);
-      rafId = requestAnimationFrame(check);
+      const onVfc = (_now: number, meta: { mediaTime: number }) => {
+        if (settled) return;
+        const t = Number.isFinite(meta.mediaTime) ? meta.mediaTime : vid.currentTime;
+        onFrameDecoded?.(t);
+        if (t >= clampedTarget - 0.002 || vid.ended || exportCancelledRef.current) {
+          finish(t);
+          return;
+        }
+        if (typeof rVfc === "function") {
+          try {
+            vfcId = rVfc.call(vid, onVfc);
+          } catch {
+            // rAF fallback already running
+          }
+        }
+      };
+
+      const timer = setTimeout(() => finish(vid.currentTime), timeoutMs);
+      vid.addEventListener("timeupdate", checkTime);
+      vid.addEventListener("ended", onEnded);
+      if (typeof rVfc === "function") {
+        try {
+          vfcId = rVfc.call(vid, onVfc);
+        } catch {
+          // ignore
+        }
+      }
+      rafId = requestAnimationFrame(checkTime);
     });
   };
 
@@ -1778,12 +1841,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         if (pW > 0 && pH > 0) {
           const srcAspect = pW / pH;
           if (srcAspect < 1.25) {
-            const shortSide = chosenPreset.height;
-            const longMax = chosenPreset.width;
+            const shortSide = Math.round(chosenPreset.height / 4) * 4;
+            const longMax = Math.round(chosenPreset.width / 4) * 4;
             exportWidth = shortSide;
             exportHeight = Math.min(
               longMax,
-              Math.max(360, Math.round(shortSide / Math.max(0.45, srcAspect) / 2) * 2)
+              Math.max(360, Math.round(shortSide / Math.max(0.45, srcAspect) / 4) * 4)
             );
           }
         }
@@ -1838,8 +1901,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       if (codecConfigs.length === 0 && (exportWidth !== chosenPreset.width || exportHeight !== chosenPreset.height)) {
         // First try height-capped portrait aspect (<= 2160px tall) before falling back to 16:9 container
         if (exportHeight > chosenPreset.height) {
-          const cappedH = chosenPreset.height;
-          const cappedW = Math.max(360, Math.round(((cappedH * exportWidth) / exportHeight) / 2) * 2);
+          const cappedH = Math.round(chosenPreset.height / 4) * 4;
+          const cappedW = Math.max(360, Math.round(((cappedH * exportWidth) / exportHeight) / 4) * 4);
           codecConfigs = await probeOptimalExportConfigs({
             width: cappedW,
             height: cappedH,
@@ -1953,6 +2016,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           const frameDurationUs = Math.round(frameStepSec * 1_000_000);
           const keyframeInterval = fps;
           const previewModulo = deviceProfile.platform === "mobile" ? 3 : 1;
+          const queueLimit = deviceProfile.platform === "mobile" ? 3 : 6;
 
           const trackById = new Map(tracksRef.current.map((t) => [t.id, t]));
           let prevActiveClipId: string | null = null;
@@ -1992,8 +2056,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 const hasDuration = Number.isFinite(vid.duration) && vid.duration > 0.1;
                 const maxSafeVidTime = hasDuration ? Math.max(0, vid.duration - 0.04) : rawTarget;
                 const targetSrcTime = Math.min(rawTarget, maxSafeVidTime);
-                const lookaheadPad = srcFps < fps - 1.5 ? (1 / Math.max(10, srcFps)) * 0.85 : 0;
-                const desiredDecodeTime = Math.min(targetSrcTime + lookaheadPad, maxSafeVidTime);
 
                 vid.muted = true;
                 if (vid.playbackRate !== codecConfig.decodeRate) {
@@ -2013,19 +2075,26 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                     vid.currentTime,
                     srcFps
                   );
-                } else if (vid.currentTime < desiredDecodeTime - 0.006 && !vid.ended) {
+                } else if (vid.currentTime < targetSrcTime - 0.002 && !vid.ended) {
                   if (vid.paused && vid.readyState >= 2) {
                     vid.play().catch(() => {});
                   }
-                  await waitUntilVideoReaches(vid, desiredDecodeTime, 750, () => {
-                    exportEnhanceEngineRef.current?.ingestVideoFrame(
-                      activeVidClip.id,
-                      vid,
-                      vid.currentTime,
-                      srcFps
-                    );
-                  });
-                } else if (vid.currentTime > desiredDecodeTime + 0.12 && !vid.paused) {
+                  await waitUntilVideoReaches(
+                    vid,
+                    targetSrcTime,
+                    750,
+                    (decodedTime) => {
+                      exportEnhanceEngineRef.current?.ingestVideoFrame(
+                        activeVidClip.id,
+                        vid,
+                        decodedTime,
+                        srcFps
+                      );
+                    },
+                    true
+                  );
+                } else if (!vid.paused) {
+                  // Hold bracket cleanly while sub-frame optical-flow phases render
                   vid.pause();
                 }
               }
@@ -2035,7 +2104,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             paintExportFrame(tSec, frameIdx % previewModulo === 0 || frameIdx === totalFrames - 1);
 
             while (
-              videoEncoder.encodeQueueSize >= 5 &&
+              videoEncoder.encodeQueueSize >= queueLimit &&
               !exportCancelledRef.current &&
               !encoderError
             ) {
@@ -2445,6 +2514,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 sm:px-6 py-4 space-y-4">
+      <div
+        ref={videoHostRef}
+        aria-hidden="true"
+        className="fixed left-0 top-0 w-0.5 h-0.5 opacity-[0.001] pointer-events-none -z-10 overflow-hidden"
+      />
       {/* Studio Session Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3">
         <div className="flex flex-wrap items-center gap-4 min-w-0">
