@@ -683,8 +683,14 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
     });
   }, [vaultVideos]);
 
-  const primaryMotionVideos = motionVideos.slice(0, 3);
-  const secondaryMotionVideos = motionVideos.slice(3);
+  const featuredMotionVideo =
+    motionVideos.find((v) => v.id === "asset-kuroroox-custom-edit") ??
+    FALLBACK_VAULT_VIDEOS[0];
+  const gridMotionVideos = motionVideos.filter(
+    (v) => v.id !== featuredMotionVideo.id
+  );
+  const primaryMotionVideos = gridMotionVideos.slice(0, 3);
+  const secondaryMotionVideos = gridMotionVideos.slice(3);
 
   // Lazy-load Chapter 02 videos only when near the viewport so initial page load never opens 10 concurrent video decoders
   useEffect(() => {
@@ -707,13 +713,13 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
       { rootMargin: "320px 0px", threshold: 0.01 }
     );
 
-    motionVideos.forEach((video) => {
+    [featuredMotionVideo, ...gridMotionVideos].forEach((video) => {
       const card = plateCardRefs.current[video.id];
       if (card) observer.observe(card);
     });
 
     return () => observer.disconnect();
-  }, [isActive, motionVideos]);
+  }, [isActive, featuredMotionVideo, gridMotionVideos]);
 
   const heroSuiteImg = staticUrl(
     "/src/assets/images/hero_color_suite_1795585783818.jpg"
@@ -929,6 +935,125 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
             <span className="sanctuary-rule" />
             <span className="k sanctuary-jp">色彩幕</span>
           </div>
+
+          {(() => {
+            const isFeaturedPlaying = playingVideoId === featuredMotionVideo.id;
+            const isFeaturedReady = Boolean(
+              loadedPlateIds[featuredMotionVideo.id] || isFeaturedPlaying
+            );
+            const featuredTitle = featuredMotionVideo.name.replace(/\.[^.]+$/, "");
+            return (
+              <article
+                ref={(el) => {
+                  plateCardRefs.current[featuredMotionVideo.id] = el;
+                }}
+                data-plate-id={featuredMotionVideo.id}
+                data-cursor
+                onClick={() => handlePlayPlateVideo(featuredMotionVideo.id)}
+                className="mb-5 rounded-[22px] border border-[#e0231c]/55 bg-gradient-to-br from-[#e0231c]/[0.14] via-[#10151f]/92 to-[#070a0e]/96 p-4 sm:p-5 shadow-[0_26px_70px_-16px_rgba(224,35,28,0.34),inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/10 transition-all duration-300 hover:border-[#e0231c]/80 hover:shadow-[0_30px_80px_-14px_rgba(224,35,28,0.44),inset_0_1px_0_rgba(255,255,255,0.24)] cursor-pointer"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[#e0231c] shadow-[0_0_12px_#e0231c]" />
+                    <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#f3b6b2]">
+                      Highlighted Showcase
+                    </span>
+                    <span className="hidden sm:inline text-white/25">·</span>
+                    <span className="text-xs sm:text-sm font-medium text-[#f4f7f5] truncate">
+                      {featuredMotionVideo.caption ||
+                        '"Custom Video Edit for Kuroroox" by Rudra Edits'}
+                    </span>
+                  </div>
+                  <span className="sanctuary-jp text-[11px] tracking-[0.26em] text-[#dfe7e0]/70">
+                    特別公開
+                  </span>
+                </div>
+
+                <div
+                  className={`sanctuary-card-fr aspect-video w-full ${
+                    isFeaturedPlaying ? "is-playing" : ""
+                  }`}
+                >
+                  <video
+                    ref={(el) => {
+                      plateVideoRefs.current[featuredMotionVideo.id] = el;
+                    }}
+                    src={
+                      isFeaturedReady
+                        ? `${mediaUrl(featuredMotionVideo.url)}#t=0.5`
+                        : undefined
+                    }
+                    controls={isFeaturedPlaying}
+                    controlsList="nodownload"
+                    onContextMenu={(e) => e.preventDefault()}
+                    playsInline
+                    loop
+                    preload={isFeaturedReady ? "metadata" : "none"}
+                    onPlay={() => setPlayingVideoId(featuredMotionVideo.id)}
+                    onPause={() =>
+                      setPlayingVideoId((prev) =>
+                        prev === featuredMotionVideo.id ? null : prev
+                      )
+                    }
+                    className="sanctuary-card-video"
+                  />
+                  <div className="sanctuary-card-play" aria-hidden="true">
+                    <span>
+                      <Play className="h-5 w-5 fill-current translate-x-[1px]" />
+                    </span>
+                  </div>
+                  <span className="sanctuary-card-ar">
+                    <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                      <path
+                        d="M3 11 11 3M5 3h6v6"
+                        stroke="#dfe7e0"
+                        strokeWidth="1.3"
+                      />
+                    </svg>
+                  </span>
+                  <div className="sanctuary-card-lab">
+                    <b>
+                      {featuredTitle} · {featuredMotionVideo.resolution}
+                    </b>
+                    <span className="sanctuary-jp">特集</span>
+                  </div>
+                </div>
+
+                <div className="sanctuary-card-meta">
+                  <span className="text-[#f4f7f5]/90">
+                    {featuredMotionVideo.caption ||
+                      '"Custom Video Edit for Kuroroox" by Rudra Edits'}{" "}
+                    · {featuredMotionVideo.fps} fps
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {onDownloadVideo && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDownloadVideo(featuredMotionVideo);
+                        }}
+                        className="inline-flex items-center gap-1 text-[#dfe7e0]/90 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Download</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenVault();
+                      }}
+                      className="text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                    >
+                      Open Vault ↗
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })()}
 
           <div className="sanctuary-cards">
             {primaryMotionVideos.map((video, idx) => {
