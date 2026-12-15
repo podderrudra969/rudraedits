@@ -3,6 +3,7 @@ export type AssetType = "video" | "image" | "audio" | "lut";
 export interface StudioAsset {
   id: string;
   name: string;
+  caption?: string;
   type: AssetType;
   mimeType: string;
   url: string;

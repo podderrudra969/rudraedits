@@ -190,6 +190,7 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
       const q = query.toLowerCase();
       return (
         asset.name.toLowerCase().includes(q) ||
+        (asset.caption ? asset.caption.toLowerCase().includes(q) : false) ||
         asset.codec.toLowerCase().includes(q) ||
         asset.uploadedBy.toLowerCase().includes(q)
       );
@@ -768,6 +769,11 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
                           <h3 className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7] truncate">
                             {asset.name}
                           </h3>
+                          {asset.caption && (
+                            <p className="text-xs text-slate-700 dark:text-zinc-300 mt-1 line-clamp-2">
+                              {asset.caption}
+                            </p>
+                          )}
                           <p className="text-xs text-slate-600 dark:text-[#a1a1aa] mt-1 font-mono tabular-nums">
                             {asset.codec} · {formatBytes(asset.sizeBytes)} · {asset.uploadedBy}
                           </p>
@@ -838,6 +844,11 @@ export const CloudVaultView: React.FC<CloudVaultViewProps> = ({
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-[#f5f5f7] mt-1 break-all">
                     {selectedAsset.name}
                   </h3>
+                  {selectedAsset.caption && (
+                    <p className="text-xs text-slate-700 dark:text-zinc-300 mt-1">
+                      {selectedAsset.caption}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"

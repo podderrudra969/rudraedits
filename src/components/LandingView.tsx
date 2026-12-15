@@ -19,6 +19,23 @@ const SUPPORT_EMAIL = "podderrudra969@gmail.com";
 
 const FALLBACK_VAULT_VIDEOS: StudioAsset[] = [
   {
+    id: "asset-kuroroox-custom-edit",
+    name: "Custom Video Edit for Kuroroox.mp4",
+    caption: '"Custom Video Edit for Kuroroox" by Rudra Edits',
+    type: "video",
+    mimeType: "video/mp4",
+    url: "/assets/aistudio/Custom_video_edit_by_rudra_edits_f97edb82.mp4",
+    sizeBytes: 14_359_190,
+    durationSec: 72.67,
+    resolution: "1276x718",
+    fps: 30,
+    codec: "VP9 / MP4",
+    colorSpace: "Rec.709",
+    uploadedBy: "Rudra Edits",
+    uploadedAt: "2026-12-15T00:47:00.000Z",
+    isDefault: true,
+  },
+  {
     id: "asset-rudra-m4-garage",
     name: "BMW M4 Garage Cut (60fps).mp4",
     type: "video",
@@ -647,6 +664,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
       "asset-rudra-m4-garage",
       "asset-rudra-tokyo-scenic",
       "asset-rudra-stance-meet",
+      "asset-kuroroox-custom-edit",
       "asset-rudra-qingyao-floral",
       "asset-rudra-night-meet",
       "asset-edit-055135",
@@ -1078,7 +1096,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                     </div>
                     <div className="sanctuary-card-meta">
                       <span>
-                        Vault Video Master · {video.fps} fps
+                        {video.caption ? video.caption : `Vault Video Master · ${video.fps} fps`}
                       </span>
                       <div className="flex items-center gap-3">
                         {onDownloadVideo && (
