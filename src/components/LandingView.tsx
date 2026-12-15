@@ -941,7 +941,6 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
             const isFeaturedReady = Boolean(
               loadedPlateIds[featuredMotionVideo.id] || isFeaturedPlaying
             );
-            const featuredTitle = featuredMotionVideo.name.replace(/\.[^.]+$/, "");
             return (
               <article
                 ref={(el) => {
@@ -950,22 +949,14 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                 data-plate-id={featuredMotionVideo.id}
                 data-cursor
                 onClick={() => handlePlayPlateVideo(featuredMotionVideo.id)}
-                className="mb-5 rounded-[22px] border border-[#e0231c]/55 bg-gradient-to-br from-[#e0231c]/[0.14] via-[#10151f]/92 to-[#070a0e]/96 p-4 sm:p-5 shadow-[0_26px_70px_-16px_rgba(224,35,28,0.34),inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-white/10 transition-all duration-300 hover:border-[#e0231c]/80 hover:shadow-[0_30px_80px_-14px_rgba(224,35,28,0.44),inset_0_1px_0_rgba(255,255,255,0.24)] cursor-pointer"
+                className="mb-6 rounded-[18px] border border-[#dfe7e0]/20 border-t-2 border-t-[#e0231c] bg-[#090c11]/92 p-3.5 sm:p-5 shadow-[0_20px_50px_-24px_rgba(0,0,0,0.85)] transition-colors duration-300 hover:border-[#dfe7e0]/35 cursor-pointer"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="inline-block h-2 w-2 rounded-full bg-[#e0231c] shadow-[0_0_12px_#e0231c]" />
-                    <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#f3b6b2]">
-                      Highlighted Showcase
-                    </span>
-                    <span className="hidden sm:inline text-white/25">·</span>
-                    <span className="text-xs sm:text-sm font-medium text-[#f4f7f5] truncate">
-                      {featuredMotionVideo.caption ||
-                        '"Custom Video Edit for Kuroroox" by Rudra Edits'}
-                    </span>
-                  </div>
-                  <span className="sanctuary-jp text-[11px] tracking-[0.26em] text-[#dfe7e0]/70">
-                    特別公開
+                <div className="flex items-center justify-between gap-3 pb-3">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#e0231c] font-semibold whitespace-nowrap">
+                    Featured Commission
+                  </span>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#dfe7e0]/65 whitespace-nowrap">
+                    {featuredMotionVideo.resolution} · {featuredMotionVideo.fps} FPS
                   </span>
                 </div>
 
@@ -1012,20 +1003,22 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                     </svg>
                   </span>
                   <div className="sanctuary-card-lab">
-                    <b>
-                      {featuredTitle} · {featuredMotionVideo.resolution}
-                    </b>
-                    <span className="sanctuary-jp">特集</span>
+                    <b>{featuredMotionVideo.codec}</b>
+                    <span className="sanctuary-jp">特別公開</span>
                   </div>
                 </div>
 
-                <div className="sanctuary-card-meta">
-                  <span className="text-[#f4f7f5]/90">
-                    {featuredMotionVideo.caption ||
-                      '"Custom Video Edit for Kuroroox" by Rudra Edits'}{" "}
-                    · {featuredMotionVideo.fps} fps
-                  </span>
-                  <div className="flex items-center gap-3">
+                <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] sm:text-base font-medium tracking-[-0.01em] text-[#f4f7f5] leading-snug">
+                      &ldquo;Custom Video Edit for Kuroroox&rdquo;
+                    </h3>
+                    <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#dfe7e0]/60 mt-1">
+                      By Rudra Edits
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
                     {onDownloadVideo && (
                       <button
                         type="button"
@@ -1033,9 +1026,9 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                           e.stopPropagation();
                           onDownloadVideo(featuredMotionVideo);
                         }}
-                        className="inline-flex items-center gap-1 text-[#dfe7e0]/90 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] hover:bg-white/[0.1] hover:border-white/30 px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[#f4f7f5] whitespace-nowrap transition-colors cursor-pointer"
                       >
-                        <Download className="h-3 w-3" />
+                        <Download className="h-3.5 w-3.5" />
                         <span>Download</span>
                       </button>
                     )}
@@ -1045,9 +1038,9 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                         e.stopPropagation();
                         onOpenVault();
                       }}
-                      className="text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#e0231c]/45 bg-[#e0231c]/12 hover:bg-[#e0231c]/22 px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[#f4f7f5] whitespace-nowrap transition-colors cursor-pointer"
                     >
-                      Open Vault ↗
+                      <span>Open Vault ↗</span>
                     </button>
                   </div>
                 </div>
@@ -1126,7 +1119,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                     <span>
                       {subtitle} · {video.fps} fps
                     </span>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
                       {onDownloadVideo && (
                         <button
                           type="button"
@@ -1134,7 +1127,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                             e.stopPropagation();
                             onDownloadVideo(video);
                           }}
-                          className="inline-flex items-center gap-1 text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                          className="inline-flex items-center gap-1 text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em] whitespace-nowrap"
                         >
                           <Download className="h-3 w-3" />
                           <span>Download</span>
@@ -1146,7 +1139,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                           e.stopPropagation();
                           cardAction();
                         }}
-                        className="text-[#dfe7e0]/80 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                        className="text-[#dfe7e0]/80 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em] whitespace-nowrap"
                       >
                         {actionLabel} ↗
                       </button>
@@ -1223,7 +1216,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                       <span>
                         {video.caption ? video.caption : `Vault Video Master · ${video.fps} fps`}
                       </span>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
                         {onDownloadVideo && (
                           <button
                             type="button"
@@ -1231,7 +1224,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                               e.stopPropagation();
                               onDownloadVideo(video);
                             }}
-                            className="inline-flex items-center gap-1 text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                            className="inline-flex items-center gap-1 text-[#dfe7e0]/85 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em] whitespace-nowrap"
                           >
                             <Download className="h-3 w-3" />
                             <span>Download</span>
@@ -1243,7 +1236,7 @@ export const LandingView: React.FC<LandingViewProps> = React.memo(({
                             e.stopPropagation();
                             onOpenVault();
                           }}
-                          className="text-[#dfe7e0]/80 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em]"
+                          className="text-[#dfe7e0]/80 hover:text-[#e0231c] transition-colors cursor-pointer uppercase tracking-[0.14em] whitespace-nowrap"
                         >
                           Open Vault ↗
                         </button>

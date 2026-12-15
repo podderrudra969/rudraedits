@@ -964,8 +964,10 @@
 }
 .sanctuary-card-lab .sanctuary-jp {
   font-size: 11px;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.24em;
   color: rgba(223, 231, 224, 0.65);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .sanctuary-card-ar {
   position: absolute;
@@ -985,10 +987,13 @@
 }
 .sanctuary-card-meta {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
+  gap: 6px 14px;
   margin-top: 12px;
   font-size: 10px;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted-ink);
 }
