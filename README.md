@@ -261,7 +261,7 @@ No open-source license file is currently attached to this repository. All **Rudr
 <a id="support"></a>
 
 <p align="center">
-  <a href="mailto:podderrudra969@gmail.com?subject=Custom%20Video%20Edit%20Inquiry">
+  <a href="https://podderrudra969.github.io/rudrapodder969.github.io/">
     <img src="public/assets/readme/support_banner.jpg" alt="Support Rudra Edits — Book a Custom Video Edit" width="90%" />
   </a>
 </p>
