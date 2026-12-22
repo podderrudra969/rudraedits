@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://podderrudra969.github.io/rudrapodder969.github.io/">Website</a>
+  <a href="https://podderrudra969.github.io/rudraedits/">Website</a>
   &nbsp;·&nbsp;
   <a href="#screenshots">Screenshots</a>
   &nbsp;·&nbsp;
@@ -26,7 +26,7 @@
 </p>
 
 > [!NOTE]
-> **Rudra Studio** is the web-based editing suite, media vault, and client commissioning platform for **Rudra Edits**. It combines a live multi-track WebSocket timeline, client-side GPU video enhancement and export, byte-range asset streaming, chunked APK distribution, and order intake inside a single React + Express application. Live showcase: [podderrudra969.github.io/rudrapodder969.github.io](https://podderrudra969.github.io/rudrapodder969.github.io/).
+> **Rudra Studio** is the web-based editing suite, media vault, and client commissioning platform for **Rudra Edits**. It combines a live multi-track WebSocket timeline, client-side GPU video enhancement and export, byte-range asset streaming, chunked APK distribution, and order intake inside a single React + Express application. Live showcase: [podderrudra969.github.io/rudraedits](https://podderrudra969.github.io/rudraedits/).
 
 > [!IMPORTANT]
 > Full collaborative rooms, uploads, APK distribution, and order emails require a **Node.js 20+** runtime with disk access for `data/` and `storage/`. Static exports (such as GitHub Pages) automatically fall back to bundled showcase assets where server APIs are unavailable. High-efficiency video export uses **WebCodecs** with a `MediaRecorder` fallback in browsers without WebCodecs support.
@@ -131,7 +131,7 @@ npm start       # Run server.ts directly with Node.js
 | --- | --- | --- |
 | `PORT` | No | Server port (defaults to `3000`). |
 | `APP_URL` | No | Public deployment URL used for generated links and endpoints. |
-| `CUSTOM_DOMAIN` | No | Primary site URL (defaults to `https://podderrudra969.github.io/rudrapodder969.github.io/`). |
+| `CUSTOM_DOMAIN` | No | Primary site URL (defaults to `https://podderrudra969.github.io/rudraedits/`). |
 | `GEMINI_API_KEY` | No | Optional key if using server-side Gemini features. |
 | `RESEND_API_KEY` | No | Option A: Resend HTTPS API key for order notification emails. |
 | `SMTP_HOST` | No | Option B: SMTP server host (e.g. `smtp.gmail.com`). |
@@ -252,7 +252,7 @@ This repository powers the **Rudra Studio** web platform and showcase for **Rudr
 
 No open-source license file is currently attached to this repository. All **Rudra Edits** branding, showcase videos, client commission edits, and custom README graphics belong to **Rudra Edits**. Please contact the studio before reusing brand assets or published video edits.
 
-- **Website:** [podderrudra969.github.io/rudrapodder969.github.io](https://podderrudra969.github.io/rudrapodder969.github.io/)
+- **Website:** [podderrudra969.github.io/rudraedits](https://podderrudra969.github.io/rudraedits/)
 - **Email:** [podderrudra969@gmail.com](mailto:podderrudra969@gmail.com)
 - **Instagram:** [@rudra_podder_](https://www.instagram.com/rudra_podder_?lqvp=bjRoNTlwb3NoMnE4)
 
@@ -261,7 +261,7 @@ No open-source license file is currently attached to this repository. All **Rudr
 <a id="support"></a>
 
 <p align="center">
-  <a href="https://podderrudra969.github.io/rudrapodder969.github.io/">
+  <a href="https://podderrudra969.github.io/rudraedits/">
     <img src="public/assets/readme/support_banner.jpg" alt="Support Rudra Edits — Book a Custom Video Edit" width="90%" />
   </a>
 </p>
