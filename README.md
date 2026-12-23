@@ -154,8 +154,8 @@ npm start       # Run server.ts directly with Node.js
 | `/vault` | Media library and APK downloads | Yes |
 | `/orders` | Editing task submission and file upload | No |
 | `/reviews` | Customer reviews | Yes |
-| `/support` | Support and contact | No |
-| `/s/:slug` | Custom short link redirect | No |
+| `/support` | Support and contact | Yes |
+| `/s/:slug` | Custom short link redirect | Yes |
 
 </details>
 
