@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/STACK-REACT_19_%2B_NODE-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Stack: React 19 and Node.js" />
-  <img src="https://img.shields.io/badge/EXPORT-4K_%C2%B7_60FPS-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Export: 4K 60fps" />
+  <img src="https://img.shields.io/badge/EXPORT-4K_%C2%B7_60FPS-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Export: 4K 30fps" />
   <img src="https://img.shields.io/badge/SYNC-WEBSOCKETS-141418?style=for-the-badge&labelColor=0b0b0e&color=b91c32" alt="Sync: WebSockets" />
   <img src="https://img.shields.io/badge/LIVE-GITHUB_PAGES-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Live on GitHub Pages" />
 </p>
