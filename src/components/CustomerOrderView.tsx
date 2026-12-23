@@ -28,9 +28,7 @@ import { downloadStudioMedia } from "../lib/download";
 import { formatBytes } from "../lib/timecode";
 import { LiquidGlassSurface } from "@/components/ui/liquid-glass-surface";
 import {
-  ArrowUpRight,
   Check,
-  ChevronRight,
   Copy,
   Download,
   Film,
@@ -1466,49 +1464,10 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   };
 
   const handleChannelOptionClick = (
-    e: React.MouseEvent<HTMLAnchorElement>,
+    _e: React.MouseEvent<HTMLAnchorElement>,
     order: CustomerOrder,
     channel: "instagram" | "telegram"
   ) => {
-    const localFiles = recentLocalFiles[order.orderId] || [];
-    const { title, message } = buildSocialOrderPayload(order);
-    void copyToClipboard(message);
-
-    const canNativeShareFiles =
-      localFiles.length > 0 &&
-      typeof navigator !== "undefined" &&
-      typeof navigator.share === "function" &&
-      typeof navigator.canShare === "function" &&
-      navigator.canShare({ files: localFiles });
-
-    if (canNativeShareFiles) {
-      e.preventDefault();
-      setChannelShareFeedback(null);
-      void navigator
-        .share({
-          files: localFiles,
-          title,
-          text: message,
-        })
-        .then(() => {
-          const successMsg =
-            channel === "telegram"
-              ? `Shared video file(s), Order ${order.orderId}, and full query! If you still need the chat link, tap Direct Telegram Chat below.`
-              : `Shared video file(s) to Instagram! Order ${order.orderId} & full query are copied to your clipboard — tap Direct Instagram DM below to paste if Instagram didn't attach the text.`;
-          setChannelShareFeedback(successMsg);
-          handleSelectChannelRedirect(order, channel, false, successMsg);
-        })
-        .catch((err) => {
-          if (err instanceof Error && err.name === "AbortError") {
-            return;
-          }
-          setChannelShareFeedback(
-            `Device share sheet was blocked by this preview frame. Tap "Direct ${channel === "telegram" ? "Telegram" : "Instagram"} Link" below (Order ID, query & video link are copied and ready).`
-          );
-        });
-      return;
-    }
-
     handleSelectChannelRedirect(order, channel, true);
   };
 
@@ -2327,34 +2286,34 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                         href={instagramUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        title="Instagram"
+                        aria-label="Send order via Instagram"
                         onClick={(e) =>
                           handleChannelOptionClick(e, latestOrder, "instagram")
                         }
-                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900/[0.055] hover:bg-slate-900/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] px-3.5 py-2.5 text-xs font-medium text-slate-900 dark:text-[#f5f5f7] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.88),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/[0.055] hover:bg-slate-900/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-[#be185d] dark:text-rose-300 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.88),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors"
                       >
-                        <Instagram className="h-3.5 w-3.5 text-[#be185d] dark:text-rose-300" />
-                        <span>Instagram · @rudra_podder_</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 dark:text-[#8e8e93]" />
+                        <Instagram className="h-[18px] w-[18px]" />
                       </a>
 
                       <a
                         href={telegramUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        title="Telegram"
+                        aria-label="Send order via Telegram"
                         onClick={(e) =>
                           handleChannelOptionClick(e, latestOrder, "telegram")
                         }
-                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900/[0.055] hover:bg-slate-900/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] px-3.5 py-2.5 text-xs font-medium text-slate-900 dark:text-[#f5f5f7] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.88),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/[0.055] hover:bg-slate-900/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-[#0369a1] dark:text-sky-300 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.88),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors"
                       >
                         <svg
                           viewBox="0 0 24 24"
                           aria-hidden="true"
-                          className="h-3.5 w-3.5 fill-current text-[#0369a1] dark:text-sky-300 shrink-0"
+                          className="h-[18px] w-[18px] fill-current shrink-0"
                         >
                           <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
                         </svg>
-                        <span>Telegram · @tech_rudra_07</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 dark:text-[#8e8e93]" />
                       </a>
 
                       <button
@@ -2806,62 +2765,40 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                   </div>
                 </div>
 
-                {/* Professional Non-AI Grouped iOS Liquid Glass Action Rows */}
-                <div className="rounded-2xl overflow-hidden bg-white/[0.65] dark:bg-white/[0.06] border border-slate-900/[0.08] dark:border-white/[0.1] divide-y divide-slate-900/[0.07] dark:divide-white/[0.08] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.95),0_8px_24px_-12px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),0_12px_28px_-12px_rgba(0,0,0,0.45)]">
+                {/* Icon-only Instagram & Telegram Redirect Buttons */}
+                <div className="flex items-center justify-center gap-4 py-1">
                   <a
                     href={instagramUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    title="Instagram"
+                    aria-label="Send order via Instagram"
                     onClick={(e) =>
                       handleChannelOptionClick(e, channelPopupOrder, "instagram")
                     }
-                    className="group flex items-center justify-between gap-3.5 px-4 py-3.5 min-h-[64px] hover:bg-slate-900/[0.04] active:bg-slate-900/[0.07] dark:hover:bg-white/[0.07] dark:active:bg-white/[0.1] transition-colors"
+                    className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.65] hover:bg-white/[0.9] active:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.14] dark:active:bg-white/[0.18] text-[#be185d] dark:text-rose-300 border border-slate-900/[0.08] dark:border-white/[0.12] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.95),0_8px_24px_-12px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.15),0_12px_28px_-12px_rgba(0,0,0,0.45)] transition-colors"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-slate-900/[0.055] dark:bg-white/[0.09] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.9),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.15),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] shrink-0">
-                        <Instagram className="h-[19px] w-[19px] text-[#be185d] dark:text-rose-300" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-display text-[15px] font-semibold text-slate-950 dark:text-[#f5f5f7] leading-tight">
-                          Instagram
-                        </p>
-                        <p className="text-xs text-slate-600 dark:text-[#a1a1aa] truncate mt-0.5">
-                          @rudra_podder_ · {canShareLocalFiles ? "Attach video & copy brief" : "Direct message"}
-                        </p>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400 dark:text-[#8e8e93] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    <Instagram className="h-6 w-6" />
                   </a>
 
                   <a
                     href={telegramUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    title="Telegram"
+                    aria-label="Send order via Telegram"
                     onClick={(e) =>
                       handleChannelOptionClick(e, channelPopupOrder, "telegram")
                     }
-                    className="group flex items-center justify-between gap-3.5 px-4 py-3.5 min-h-[64px] hover:bg-slate-900/[0.04] active:bg-slate-900/[0.07] dark:hover:bg-white/[0.07] dark:active:bg-white/[0.1] transition-colors"
+                    className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.65] hover:bg-white/[0.9] active:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.14] dark:active:bg-white/[0.18] text-[#0369a1] dark:text-sky-300 border border-slate-900/[0.08] dark:border-white/[0.12] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.95),0_8px_24px_-12px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.15),0_12px_28px_-12px_rgba(0,0,0,0.45)] transition-colors"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-slate-900/[0.055] dark:bg-white/[0.09] shadow-[inset_0_0.5px_0_rgba(255,255,255,0.9),inset_0_0_0_0.5px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.15),inset_0_0_0_0.5px_rgba(255,255,255,0.08)] shrink-0">
-                        <svg
-                          viewBox="0 0 24 24"
-                          aria-hidden="true"
-                          className="h-[19px] w-[19px] fill-current text-[#0369a1] dark:text-sky-300"
-                        >
-                          <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
-                        </svg>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-display text-[15px] font-semibold text-slate-950 dark:text-[#f5f5f7] leading-tight">
-                          Telegram
-                        </p>
-                        <p className="text-xs text-slate-600 dark:text-[#a1a1aa] truncate mt-0.5">
-                          @tech_rudra_07 · {canShareLocalFiles ? "Attach video & pre-fill query" : "Pre-filled order & query"}
-                        </p>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400 dark:text-[#8e8e93] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="h-6 w-6 fill-current"
+                    >
+                      <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
+                    </svg>
                   </a>
                 </div>
 
@@ -2874,41 +2811,8 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                   </div>
                 )}
 
-                {canShareLocalFiles && (
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-[#a1a1aa]">
-                    <span>Direct links:</span>
-                    <a
-                      href={instagramUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() =>
-                        handleSelectChannelRedirect(channelPopupOrder, "instagram")
-                      }
-                      className="inline-flex items-center gap-1 font-medium text-slate-900 dark:text-[#f5f5f7] hover:underline"
-                    >
-                      <span>@rudra_podder_</span>
-                      <ArrowUpRight className="h-3 w-3 text-slate-400 dark:text-[#8e8e93]" />
-                    </a>
-                    <span aria-hidden="true">·</span>
-                    <a
-                      href={telegramUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() =>
-                        handleSelectChannelRedirect(channelPopupOrder, "telegram")
-                      }
-                      className="inline-flex items-center gap-1 font-medium text-slate-900 dark:text-[#f5f5f7] hover:underline"
-                    >
-                      <span>@tech_rudra_07</span>
-                      <ArrowUpRight className="h-3 w-3 text-slate-400 dark:text-[#8e8e93]" />
-                    </a>
-                  </div>
-                )}
-
-                <p className="text-[11px] text-slate-500 dark:text-[#8e8e93] leading-relaxed">
-                  {canShareLocalFiles
-                    ? "On mobile, tapping an option opens your share sheet with the video file attached and copies your Order ID and query to the clipboard."
-                    : "Telegram pre-fills your Order ID, query, and video link. Instagram copies your complete order details and video link for direct paste."}
+                <p className="text-[11px] text-center text-slate-500 dark:text-[#8e8e93] leading-relaxed">
+                  Tap a logo to redirect directly with your Order ID, custom query, and selected media file details.
                 </p>
 
                 {/* Bottom Action Bar */}
