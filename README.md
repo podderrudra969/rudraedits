@@ -1,4 +1,4 @@
-<p align="center">
+ty<p align="center">
   <img src="public/assets/readme/hero_banner.jpg" alt="Rudra Edits — Rudra Studio Banner" width="100%" />
 </p>
 
@@ -108,8 +108,8 @@
 ### Quick Start
 
 ```bash
-git clone <https://podderrudra969.github.io/rudraedits/>
-cd <rudraedits>
+git clone <enp-exaple-repo>
+cd <repo-name>
 npm install
 
 ```
