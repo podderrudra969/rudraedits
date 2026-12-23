@@ -1,4 +1,4 @@
-ty<p align="center">
+<p align="center">
   <img src="public/assets/readme/hero_banner.jpg" alt="Rudra Edits — Rudra Studio Banner" width="100%" />
 </p>
 
@@ -13,22 +13,27 @@ ty<p align="center">
 
 <p align="center">
   <a href="https://podderrudra969.github.io/rudraedits/">
-    <img src="https://img.shields.io/badge/OPEN-WEBSITE-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Website" />
+    <img src="public/assets/readme/nav_website.png" alt="Website" height="28" />
   </a>
+  &nbsp;
   <a href="#screenshots">
-    <img src="https://img.shields.io/badge/VIEW-SCREENSHOTS-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Screenshots" />
+    <img src="public/assets/readme/nav_screenshots.png" alt="Screenshots" height="28" />
   </a>
+  &nbsp;
   <a href="#features">
-    <img src="https://img.shields.io/badge/EXPLORE-FEATURES-141418?style=for-the-badge&labelColor=0b0b0e&color=b91c32" alt="Features" />
+    <img src="public/assets/readme/nav_features.png" alt="Features" height="28" />
   </a>
+  &nbsp;
   <a href="#setup--deployment">
-    <img src="https://img.shields.io/badge/GUIDE-SETUP-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Setup" />
+    <img src="public/assets/readme/nav_setup.png" alt="Setup" height="28" />
   </a>
+  &nbsp;
   <a href="#attribution--usage">
-    <img src="https://img.shields.io/badge/READ-USAGE-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Usage" />
+    <img src="public/assets/readme/nav_usage.png" alt="Usage" height="28" />
   </a>
+  &nbsp;
   <a href="#support">
-    <img src="https://img.shields.io/badge/CONTACT-SUPPORT-141418?style=for-the-badge&labelColor=0b0b0e&color=b91c32" alt="Support" />
+    <img src="public/assets/readme/nav_support.png" alt="Support" height="28" />
   </a>
 </p>
 
