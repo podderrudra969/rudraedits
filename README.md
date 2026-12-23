@@ -108,11 +108,10 @@
 ### Quick Start
 
 ```bash
-git clone <your-repo-url>
-cd <your-repo-name>
+git clone <https://github.com/podderrudra969>
+cd <rudraedits>
 npm install
-cp .env.example .env
-npm run dev
+
 ```
 
 The development server starts Express with Vite middleware attached on **port `3000`**.
