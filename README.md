@@ -153,7 +153,7 @@ This repository powers the **Rudra Studio** web platform and showcase for **Rudr
 
 ## Attribution & Usage
 
-No open-source license file is currently attached to this repository. All **Rudra Edits** branding, showcase videos, client commission edits, and custom README graphics belong to **Rudra Edits**. Please contact the studio before reusing brand assets or published video edits.
+This website and its contents are protected under the proprietary license in [LICENSE.md](LICENSE.md). All **Rudra Edits** branding, showcase videos, client commission edits, and custom README graphics belong to **Rudra Edits**. Please contact the studio before reusing brand assets or published video edits.
 
 - **Website:** [podderrudra969.github.io/rudraedits](https://podderrudra969.github.io/rudraedits/)
 - **Email:** [podderrudra969@gmail.com](mailto:podderrudra969@gmail.com)
