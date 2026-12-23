@@ -171,6 +171,6 @@ No open-source license file is currently attached to this repository. All **Rudr
 
 <p align="center">
   <a href="https://podderrudra969.github.io/rudraedits/">
-    <img src="public/assets/readme/support_banner.jpg" alt="Support Rudra Edits — Book a Custom Video Edit" width="90%" />
+    <img src="public/assets/readme/support_banner_allied.jpg" alt="Support Rudra Edits — Book a Custom Video Edit" width="90%" />
   </a>
 </p>
