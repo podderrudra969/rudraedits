@@ -12,17 +12,24 @@ ty<p align="center">
 </p>
 
 <p align="center">
-  <a href="https://podderrudra969.github.io/rudraedits/">Website</a>
-  &nbsp;·&nbsp;
-  <a href="#screenshots">Screenshots</a>
-  &nbsp;·&nbsp;
-  <a href="#features">Features</a>
-  &nbsp;·&nbsp;
-  <a href="#setup--deployment">Setup</a>
-  &nbsp;·&nbsp;
-  <a href="#attribution--usage">Usage</a>
-  &nbsp;·&nbsp;
-  <a href="#support">Support</a>
+  <a href="https://podderrudra969.github.io/rudraedits/">
+    <img src="https://img.shields.io/badge/OPEN-WEBSITE-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Website" />
+  </a>
+  <a href="#screenshots">
+    <img src="https://img.shields.io/badge/VIEW-SCREENSHOTS-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Screenshots" />
+  </a>
+  <a href="#features">
+    <img src="https://img.shields.io/badge/EXPLORE-FEATURES-141418?style=for-the-badge&labelColor=0b0b0e&color=b91c32" alt="Features" />
+  </a>
+  <a href="#setup--deployment">
+    <img src="https://img.shields.io/badge/GUIDE-SETUP-141418?style=for-the-badge&labelColor=0b0b0e&color=e63950" alt="Setup" />
+  </a>
+  <a href="#attribution--usage">
+    <img src="https://img.shields.io/badge/READ-USAGE-141418?style=for-the-badge&labelColor=0b0b0e&color=d91c36" alt="Usage" />
+  </a>
+  <a href="#support">
+    <img src="https://img.shields.io/badge/CONTACT-SUPPORT-141418?style=for-the-badge&labelColor=0b0b0e&color=b91c32" alt="Support" />
+  </a>
 </p>
 
 > [!NOTE]
