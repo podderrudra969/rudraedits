@@ -108,7 +108,7 @@
 ### Quick Start
 
 ```bash
-git clone <https://github.com/podderrudra969>
+git clone<https://podderrudra969.github.io/rudraedits/>
 cd <rudraedits>
 npm install
 
