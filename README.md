@@ -35,10 +35,6 @@
   <a href="#support">
     <img src="public/assets/readme/nav_support.png" alt="Support" height="28" />
   </a>
-  &nbsp;
-  <a href="https://github.com/rudrapodder">
-    <img src="public/assets/readme/nav_main_profile.png" alt="My Main Profile — GitHub @rudrapodder" height="28" />
-  </a>
 </p>
 
 > [!NOTE]
@@ -166,6 +162,12 @@ No open-source license file is currently attached to this repository. All **Rudr
 ---
 
 <a id="support"></a>
+
+<p align="center">
+  <a href="https://github.com/rudrapodder">
+    <img src="public/assets/readme/github_follow_profile.png" alt="Follow my main profile — GitHub @rudrapodder" height="36" />
+  </a>
+</p>
 
 <p align="center">
   <a href="https://podderrudra969.github.io/rudraedits/">
