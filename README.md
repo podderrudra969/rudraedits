@@ -35,6 +35,10 @@
   <a href="#support">
     <img src="public/assets/readme/nav_support.png" alt="Support" height="28" />
   </a>
+  &nbsp;
+  <a href="https://github.com/rudrapodder">
+    <img src="public/assets/readme/nav_main_profile.png" alt="My Main Profile — GitHub @rudrapodder" height="28" />
+  </a>
 </p>
 
 > [!NOTE]
