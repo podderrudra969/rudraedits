@@ -517,12 +517,12 @@ export function buildSanctuaryMeadow(opts: SanctuaryMeadowOptions): SanctuaryMea
     _m.compose(_p, _q, _s);
     shortInst.setMatrixAt(placedShort, _m);
 
-    // Rich midnight emerald -> silver-sage moonlit palette
+    // Damp mossy emerald-olive meadow palette matching reference moonlight tones
     const hueShift = rnd();
-    if (hueShift < 0.55) {
-      _c.setRGB(0.14 + rnd() * 0.08, 0.31 + rnd() * 0.14, 0.24 + rnd() * 0.10);
+    if (hueShift < 0.62) {
+      _c.setRGB(0.11 + rnd() * 0.08, 0.25 + rnd() * 0.14, 0.14 + rnd() * 0.08);
     } else {
-      _c.setRGB(0.19 + rnd() * 0.10, 0.36 + rnd() * 0.12, 0.32 + rnd() * 0.12);
+      _c.setRGB(0.16 + rnd() * 0.09, 0.30 + rnd() * 0.13, 0.20 + rnd() * 0.09);
     }
     shortInst.setColorAt(placedShort, _c);
     placedShort++;
@@ -565,8 +565,8 @@ export function buildSanctuaryMeadow(opts: SanctuaryMeadowOptions): SanctuaryMea
     _m.compose(_p, _q, _s);
     tallInst.setMatrixAt(placedTall, _m);
 
-    // Silver-tipped blue-green reeds catch moonlight softly
-    _c.setRGB(0.18 + rnd() * 0.12, 0.34 + rnd() * 0.14, 0.31 + rnd() * 0.14);
+    // Soft sage-green arching reeds catching cool moonlight rim
+    _c.setRGB(0.14 + rnd() * 0.10, 0.28 + rnd() * 0.13, 0.19 + rnd() * 0.10);
     tallInst.setColorAt(placedTall, _c);
     placedTall++;
   }
@@ -697,35 +697,35 @@ export function buildSanctuaryMeadow(opts: SanctuaryMeadowOptions): SanctuaryMea
     totalFlowers += placed;
   };
 
-  // 6. Species A: Crimson Poppies & Wildflowers (vibrant brand crimson accent under silver moon!)
-  const crimsonHead = createPetalHeadGeometry(
+  // 6. Species A: Soft Pink 5-Petal Foreground Wildflowers (matching reference bottom-left blooms!)
+  const pinkHead = createPetalHeadGeometry(
     5,
-    0.22,
-    0.19,
-    0.34,
-    0.04,
-    new THREE.Vector3(0.08, 0.96, 0.028),
+    0.24,
+    0.18,
+    0.24,
+    0.03,
+    new THREE.Vector3(0.08, 0.90, 0.028),
     trackGeo
   );
   spawnFlowerSpecies(
     CRIMSON_FLOWERS,
-    2.65,
-    -24,
-    12.4,
-    0.96,
+    2.45,
+    -18,
+    13.2,
+    0.90,
     0.08,
-    crimsonHead,
-    () => _c.setRGB(0.76 + rnd() * 0.24, 0.09 + rnd() * 0.09, 0.14 + rnd() * 0.10),
-    0x38050b,
-    0.28,
+    pinkHead,
+    () => _c.setRGB(0.84 + rnd() * 0.16, 0.34 + rnd() * 0.16, 0.44 + rnd() * 0.14),
+    0x3b0f1d,
+    0.34,
     true
   );
 
-  // 7. Species B: Ivory & Silver Moonlit Daisies (catch moonlight beautifully!)
-  const ivoryHead = createPetalHeadGeometry(
-    7,
+  // 7. Species B: Delicate Blush-Ivory Moonlit Blooms
+  const blushHead = createPetalHeadGeometry(
+    6,
     0.17,
-    0.085,
+    0.11,
     0.16,
     0.02,
     new THREE.Vector3(0.06, 0.78, 0.021),
@@ -733,15 +733,15 @@ export function buildSanctuaryMeadow(opts: SanctuaryMeadowOptions): SanctuaryMea
   );
   spawnFlowerSpecies(
     IVORY_FLOWERS,
-    2.8,
-    -26,
-    12.6,
+    2.75,
+    -24,
+    12.8,
     0.78,
     0.06,
-    ivoryHead,
-    () => _c.setRGB(0.84 + rnd() * 0.16, 0.87 + rnd() * 0.13, 0.96 + rnd() * 0.04),
-    0x24304c,
-    0.22,
+    blushHead,
+    () => _c.setRGB(0.88 + rnd() * 0.12, 0.68 + rnd() * 0.16, 0.78 + rnd() * 0.14),
+    0x2b1d2e,
+    0.24,
     true
   );
 

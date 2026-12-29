@@ -95,7 +95,7 @@ const STAIR_RUN = 0.55;
 const STAIR_W = 8.4;
 const TEMPLE_Z = -44;
 const WORD_Z = 3.0;
-const MOON_BASE = { x: 18.6, y: 31.2, z: -78, r: 7.4 };
+const MOON_BASE = { x: 10.6, y: 26.8, z: -76, r: 9.4 };
 
 const PETAL_AHEAD = 12;
 const PETAL_SPREAD = 14;
@@ -610,12 +610,12 @@ export function mountSanctuaryEngine(
   }
 
   function buildLights() {
-    // Cool indigo sky vs mossy midnight ground fill
-    scene.add(new THREE.HemisphereLight(0x7c9ad8, 0x0d181a, 0.42));
+    // Cool indigo sky vs damp mossy midnight ground fill
+    scene.add(new THREE.HemisphereLight(0x7d9ed4, 0x0d1a14, 0.48));
 
-    // Primary crisp silver full moonlight key (casting soft architectural shadows)
-    const moonKey = new THREE.DirectionalLight(0xd9e8ff, 1.55);
-    moonKey.position.set(MOON_BASE.x * 0.9, MOON_BASE.y * 0.95, MOON_BASE.z * 0.35);
+    // Primary crisp silver full moonlight key angled behind-right matching reference rays
+    const moonKey = new THREE.DirectionalLight(0xdceaff, 1.72);
+    moonKey.position.set(MOON_BASE.x * 1.15, MOON_BASE.y * 0.92, MOON_BASE.z * 0.35);
     moonKey.target.position.set(0, 3.0, -24.0);
     scene.add(moonKey.target);
     if (WANT_SHADOW) {
@@ -636,30 +636,31 @@ export function mountSanctuaryEngine(
     scene.add(moonKey);
     WORLD.key = moonKey;
 
-    // Gentle cool rim/front fill so dark cedar timber, flowers & grass stay readable
-    const frontFill = new THREE.DirectionalLight(0x88a6df, 0.62);
+    // Soft cool front-left rim fill so smoked cedar timber, stone stairs & pink flowers stay readable
+    const frontFill = new THREE.DirectionalLight(0x88a8dc, 0.68);
     frontFill.position.set(-14, 15, 22);
     frontFill.target.position.set(0, 3.0, -18);
     scene.add(frontFill.target);
     scene.add(frontFill);
 
-    // Warm sanctuary interior & staircase practicals (kept compact so fragment shaders compile safely on mobile GPUs)
-    const hallL = new THREE.PointLight(0xffa042, 4.4, 24, 1.6);
-    hallL.position.set(0, PODIUM + 2.2, TEMPLE_Z + 8.6);
+    // Warm sanctuary interior porch lantern light
+    const hallL = new THREE.PointLight(0xffa648, 5.2, 26, 1.5);
+    hallL.position.set(0, PODIUM + 2.8, TEMPLE_Z + 8.0);
     scene.add(hallL);
     WORLD.hallLight = hallL;
 
-    const stairL = new THREE.PointLight(0xffaa56, 3.8, 18, 1.7);
-    stairL.position.set(0, 7.2, -26.0);
+    const stairL = new THREE.PointLight(0xffa44a, 3.4, 18, 1.7);
+    stairL.position.set(0, 7.0, -25.0);
     scene.add(stairL);
 
-    const toriiL = new THREE.PointLight(0xff844a, 2.4, 16, 1.7);
-    toriiL.position.set(0, 3.8, -5.8);
+    // Low warm amber bounce creating the glistening reflection streak on the wet cobblestone walkway
+    const toriiL = new THREE.PointLight(0xff9a3e, 4.6, 22, 1.55);
+    toriiL.position.set(0, 2.0, 2.2);
     scene.add(toriiL);
 
     if (TIER !== "mobile") {
       [-1, 1].forEach((s) => {
-        const w = new THREE.PointLight(0xff9238, 2.8, 14, 1.8);
+        const w = new THREE.PointLight(0xff9c42, 2.6, 14, 1.8);
         w.position.set(s * 10.8, PODIUM + 1.8, TEMPLE_Z + 6.0);
         scene.add(w);
       });
@@ -686,10 +687,10 @@ export function mountSanctuaryEngine(
     );
 
     const slateT = texCourtyardSlate(texSz);
-    const slateMap = tx(slateT.map, { wrap: THREE.RepeatWrapping, repeat: [2, 6], aniso: maxAniso });
+    const slateMap = tx(slateT.map, { wrap: THREE.RepeatWrapping, repeat: [2.2, 6.2], aniso: maxAniso });
     const slateNormal = tx(slateT.normal, {
       wrap: THREE.RepeatWrapping,
-      repeat: [2, 6],
+      repeat: [2.2, 6.2],
       srgb: false,
       aniso: maxAniso,
     });
@@ -697,13 +698,13 @@ export function mountSanctuaryEngine(
       new THREE.MeshStandardMaterial({
         map: slateMap,
         normalMap: slateNormal,
-        roughnessMap: tx(slateT.rough!, { wrap: THREE.RepeatWrapping, repeat: [2, 6], srgb: false }),
-        aoMap: tx(slateT.ao, { wrap: THREE.RepeatWrapping, repeat: [2, 6], srgb: false }),
-        aoMapIntensity: 0.75,
-        normalScale: new THREE.Vector2(0.65, 0.65),
-        roughness: 0.62,
-        metalness: 0.14,
-        color: 0x8ea0b8,
+        roughnessMap: tx(slateT.rough!, { wrap: THREE.RepeatWrapping, repeat: [2.2, 6.2], srgb: false }),
+        aoMap: tx(slateT.ao, { wrap: THREE.RepeatWrapping, repeat: [2.2, 6.2], srgb: false }),
+        aoMapIntensity: 0.85,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughness: 0.34,
+        metalness: 0.28,
+        color: 0x9aa8b8,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -827,51 +828,49 @@ export function mountSanctuaryEngine(
   function buildTemple() {
     const g = new THREE.Group();
     const lacMaps = getSharedLacquerMaps();
-    // Reuse shared crimson lacquer PBR maps for pillars, rails, eaves & wing pilasters (zero extra VRAM)
+    // Dark weathered smoked-charcoal cedar timber matching the reference picture
     const crimsonPost = trackMat(
       new THREE.MeshStandardMaterial({
         map: lacMaps.map,
         normalMap: lacMaps.normal,
         roughnessMap: lacMaps.rough,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        color: 0xc92624,
-        emissive: 0x240405,
-        emissiveIntensity: 0.25,
-        roughness: 0.42,
-        metalness: 0.08,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        color: 0x30363f,
+        roughness: 0.64,
+        metalness: 0.14,
       })
     );
-    // Rich warm-crimson plaster & dark cedar contrast for sanctuary inner walls
+    // Dark smoked slate-cedar sanctuary walls
     const timber = surface(wallWood(), [4, 1.6], {
-      color: 0x8f292c,
+      color: 0x2b3038,
       roughness: 0.78,
-      normal: 1.35,
+      normal: 1.25,
     });
     const darkTrim = surface(postWood(), [1.1, 1.0], {
-      color: 0x3b2c32,
-      roughness: 0.76,
-      normal: 1.05,
-      metalness: 0.05,
+      color: 0x1f242c,
+      roughness: 0.72,
+      normal: 1.0,
+      metalness: 0.08,
     });
     const post = crimsonPost;
     const gold = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xcfa44e,
-        roughness: 0.24,
-        metalness: 0.9,
+        color: 0xa88a4c,
+        roughness: 0.3,
+        metalness: 0.86,
       })
     );
     const stonePlinthMat = surface(stoneLib("plinthStone", 11), [1, 1], {
-      color: 0x8090a2,
+      color: 0x707e8e,
       roughness: 0.9,
       normal: 1.2,
     });
     const rf = lib("roof", () => texRoof(texSize()));
     const tileMat = surface(rf, [1, 1], {
-      color: 0x3b4d63,
-      roughness: 0.48,
-      metalness: 0.22,
-      normal: 1.55,
+      color: 0x2d4154,
+      roughness: 0.34,
+      metalness: 0.3,
+      normal: 1.75,
     });
     const paper = trackMat(
       new THREE.MeshStandardMaterial({
@@ -1019,17 +1018,57 @@ export function mountSanctuaryEngine(
     balInst.instanceMatrix.needsUpdate = true;
     g.add(balInst);
 
-    for (let i = 0; i < 4; i++) {
-      bay(1.04, 1.38, -4.5 + i * 3.0, F + 9.5, TEMPLE_Z + 3.06);
+    // Symmetrical 3-bay glowing amber shoji upper sanctuary story matching reference
+    for (let i = 0; i < 3; i++) {
+      bay(1.24, 1.48, -2.8 + i * 2.8, F + 9.5, TEMPLE_Z + 3.06);
     }
 
-    // Brushed Gold Sanctuary Crest Plaque
-    const plq = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.95, 1.32, 0.18)), gold);
-    plq.position.set(0, F + 9.7, TEMPLE_Z + 3.12);
+    // Central hanging warm porch lantern suspended under the lower front eave
+    const porchRope = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 6)),
+      darkTrim
+    );
+    porchRope.position.set(0, F + 4.8, TEMPLE_Z + 4.72);
+    g.add(porchRope);
+    const porchLamp = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.56, 0.78, 0.56)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color().setRGB(2.6, 1.28, 0.46),
+          fog: false,
+          toneMapped: false,
+        })
+      )
+    );
+    porchLamp.position.set(0, F + 4.1, TEMPLE_Z + 4.72);
+    g.add(porchLamp);
+    const porchCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.14, 0.76)), darkTrim);
+    porchCap.position.set(0, F + 4.52, TEMPLE_Z + 4.72);
+    g.add(porchCap);
+    const porchGlow = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(4.4, 4.4)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          map: tx(texGlow("rgba(255,196,104,0.92)", "rgba(255,134,42,0.28)")),
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+          opacity: 0.62,
+        })
+      )
+    );
+    porchGlow.position.set(0, F + 4.1, TEMPLE_Z + 5.15);
+    porchGlow.renderOrder = 4;
+    g.add(porchGlow);
+
+    // Subtle aged bronze sanctuary crest plaque
+    const plq = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.55, 1.05, 0.16)), gold);
+    plq.position.set(0, F + 10.65, TEMPLE_Z + 3.12);
     g.add(plq);
 
-    const plqIn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.54, 0.98, 0.2)), darkTrim);
-    plqIn.position.set(0, F + 9.7, TEMPLE_Z + 3.16);
+    const plqIn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.22, 0.76, 0.18)), darkTrim);
+    plqIn.position.set(0, F + 10.65, TEMPLE_Z + 3.16);
     g.add(plqIn);
 
     // Sweeping Curved Upper Roof + Ridge & Bronze Finials
@@ -1107,34 +1146,34 @@ export function mountSanctuaryEngine(
             normalMap: lacNormal,
             roughnessMap: lacRough,
             normalScale: new THREE.Vector2(0.8, 0.8),
-            color: new THREE.Color(0xd83b32),
-            roughness: 0.3,
-            metalness: 0.14,
+            color: new THREE.Color(0x2d2422),
+            roughness: 0.52,
+            metalness: 0.16,
           })
         : new THREE.MeshPhysicalMaterial({
             map: lacMap,
             normalMap: lacNormal,
             roughnessMap: lacRough,
             normalScale: new THREE.Vector2(0.8, 0.8),
-            color: new THREE.Color(0xd83b32),
-            roughness: 0.42,
-            metalness: 0.06,
-            clearcoat: 0.78,
-            clearcoatRoughness: 0.24,
+            color: new THREE.Color(0x2d2422),
+            roughness: 0.56,
+            metalness: 0.14,
+            clearcoat: 0.28,
+            clearcoatRoughness: 0.42,
           })
     );
     const gold = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xb08a40,
-        roughness: 0.3,
-        metalness: 0.88,
+        color: 0x8f733e,
+        roughness: 0.34,
+        metalness: 0.84,
       })
     );
     const darkCap = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1a2230,
-        roughness: 0.34,
-        metalness: 0.36,
+        color: 0x171c24,
+        roughness: 0.38,
+        metalness: 0.32,
       })
     );
 
@@ -1518,8 +1557,8 @@ export function mountSanctuaryEngine(
           side: THREE.DoubleSide,
           roughness: 0.68,
           metalness: 0.02,
-          emissive: new THREE.Color(0x3a070c),
-          emissiveIntensity: 0.42,
+          emissive: new THREE.Color(0x3a1020),
+          emissiveIntensity: 0.34,
         })
       );
       sharedLeafMat.customProgramCacheKey = () => "maple-leaf-wind-v1";
@@ -1558,15 +1597,15 @@ export function mountSanctuaryEngine(
         sc.set(s, s, s);
         m4.compose(p, q2, sc);
         inst.setMatrixAt(k, m4);
-        // Vibrant scarlet & ruby Japanese maple canopy contrasting against indigo night sky
+        // Delicate rose-pink sakura blossom canopy framing far left & right edges
         const pick = rnd();
-        if (pick < 0.65) {
-          c.setRGB(0.76 + rnd() * 0.24, 0.08 + rnd() * 0.08, 0.08 + rnd() * 0.07);
+        if (pick < 0.62) {
+          c.setRGB(0.84 + rnd() * 0.16, 0.34 + rnd() * 0.18, 0.48 + rnd() * 0.16);
         } else if (pick < 0.88) {
-          c.setRGB(0.56 + rnd() * 0.2, 0.05 + rnd() * 0.05, 0.1 + rnd() * 0.06);
+          c.setRGB(0.68 + rnd() * 0.18, 0.22 + rnd() * 0.14, 0.36 + rnd() * 0.14);
         } else {
-          // Occasional amber-crimson lit tips
-          c.setRGB(0.92 + rnd() * 0.08, 0.24 + rnd() * 0.14, 0.08 + rnd() * 0.05);
+          // Soft moonlit pale blush tips
+          c.setRGB(0.94 + rnd() * 0.06, 0.56 + rnd() * 0.18, 0.68 + rnd() * 0.14);
         }
         inst.setColorAt(k, c);
         k++;
@@ -1680,11 +1719,11 @@ export function mountSanctuaryEngine(
     scene.add(inst);
   }
 
-  // GPU-instanced fallen crimson maple leaves carpeting the damp slate path & stair base
+  // Sparse fallen rose-pink & crimson blossom petals across the wet cobblestone path
   function buildFallenLeaves() {
-    const N = TIER === "mobile" ? 160 : TIER === "balanced" ? 280 : 440;
+    const N = TIER === "mobile" ? 68 : TIER === "balanced" ? 110 : 165;
     if (!sharedLeafGeo) {
-      sharedLeafGeo = trackGeo(new THREE.PlaneGeometry(0.4, 0.4));
+      sharedLeafGeo = trackGeo(new THREE.PlaneGeometry(0.32, 0.32));
     }
     const leafTex = getSharedLeafTex();
     const fallenMat = trackMat(
@@ -1693,10 +1732,10 @@ export function mountSanctuaryEngine(
         color: 0xffffff,
         alphaTest: 0.42,
         side: THREE.DoubleSide,
-        roughness: 0.62,
+        roughness: 0.56,
         metalness: 0.04,
-        emissive: new THREE.Color(0x280408),
-        emissiveIntensity: 0.22,
+        emissive: new THREE.Color(0x280814),
+        emissiveIntensity: 0.24,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -1716,19 +1755,17 @@ export function mountSanctuaryEngine(
       let lx = 0;
       let lz = 0;
       let ly = 0;
-      const onStairs = i > N * 0.86;
+      const onStairs = i > N * 0.88;
 
       if (onStairs) {
-        // Light dusting on the lower staircase treads
-        const stepIdx = Math.floor(rnd() * 8);
+        const stepIdx = Math.floor(rnd() * 6);
         lz = STAIR_Z0 - (stepIdx + 0.5) * STAIR_RUN + (rnd() - 0.5) * 0.36;
         const w = STAIR_W + (STEPS - stepIdx) * 0.052;
         lx = (rnd() - 0.5) * (w - 0.4);
         ly = (stepIdx + 1) * (PODIUM / STEPS) + 0.042;
       } else {
-        // Natural wind-swept carpet across damp slate walkway (richer near stone curbs)
-        lz = lerp(-10.8, 12.6, rnd());
-        const edgeBias = rnd() < 0.58 ? (rnd() < 0.5 ? -1 : 1) * (0.95 + rnd() * 1.35) : (rnd() - 0.5) * 2.2;
+        lz = lerp(-10.6, 12.8, rnd());
+        const edgeBias = rnd() < 0.52 ? (rnd() < 0.5 ? -1 : 1) * (0.85 + rnd() * 1.35) : (rnd() - 0.5) * 2.4;
         lx = clamp(edgeBias, -2.28, 2.28);
         const gh = WORLD.meadow ? WORLD.meadow.groundHeightAt(lx, lz) : 0;
         ly = gh + 0.072 + rnd() * 0.012;
@@ -1737,18 +1774,18 @@ export function mountSanctuaryEngine(
       p.set(lx, ly, lz);
       e.set(-Math.PI / 2 + (rnd() - 0.5) * 0.22, rnd() * TAU, (rnd() - 0.5) * 0.16);
       q.setFromEuler(e);
-      const sz = 0.52 + rnd() * 0.62;
+      const sz = 0.42 + rnd() * 0.46;
       sc.set(sz, sz, sz);
       m4.compose(p, q, sc);
       inst.setMatrixAt(i, m4);
 
       const pick = rnd();
-      if (pick < 0.64) {
-        c.setRGB(0.68 + rnd() * 0.3, 0.07 + rnd() * 0.07, 0.08 + rnd() * 0.07);
-      } else if (pick < 0.88) {
-        c.setRGB(0.46 + rnd() * 0.18, 0.04 + rnd() * 0.04, 0.08 + rnd() * 0.06);
+      if (pick < 0.65) {
+        c.setRGB(0.84 + rnd() * 0.16, 0.32 + rnd() * 0.16, 0.46 + rnd() * 0.14);
+      } else if (pick < 0.9) {
+        c.setRGB(0.72 + rnd() * 0.18, 0.14 + rnd() * 0.1, 0.22 + rnd() * 0.1);
       } else {
-        c.setRGB(0.84 + rnd() * 0.14, 0.22 + rnd() * 0.14, 0.08 + rnd() * 0.05);
+        c.setRGB(0.95 + rnd() * 0.05, 0.56 + rnd() * 0.16, 0.66 + rnd() * 0.12);
       }
       inst.setColorAt(i, c);
     }
@@ -1980,10 +2017,10 @@ export function mountSanctuaryEngine(
         tilt: rnd() * TAU,
         s: 0.5 + rnd() * 0.85,
       });
-      if (rnd() < 0.68) {
-        c.setRGB(0.86 + rnd() * 0.14, 0.16 + rnd() * 0.12, 0.22 + rnd() * 0.12);
+      if (rnd() < 0.72) {
+        c.setRGB(0.92 + rnd() * 0.08, 0.42 + rnd() * 0.18, 0.56 + rnd() * 0.16);
       } else {
-        c.setRGB(0.88 + rnd() * 0.12, 0.9 + rnd() * 0.1, 1.0);
+        c.setRGB(0.96 + rnd() * 0.04, 0.84 + rnd() * 0.12, 0.90 + rnd() * 0.08);
       }
       inst.setColorAt(i, c);
     }
@@ -2362,7 +2399,7 @@ export function mountSanctuaryEngine(
 
   function placeMoon() {
     if (!WORLD.sky) return;
-    const x = MOON_BASE.x * (1 - 0.42 * aspectFix());
+    const x = MOON_BASE.x * (1 - 0.14 * aspectFix());
     WORLD.sky.setMoonPosition(x, MOON_BASE.y, MOON_BASE.z);
   }
 
@@ -2781,15 +2818,14 @@ export function mountSanctuaryEngine(
     [
       "Branching scarlet maple canopy",
       () => {
-        // Grand scarlet maples framing the crimson temple straight on the upper podium terrace
-        buildMaple(81, -16.8, -39.2, 1.38, PODIUM);
-        buildMaple(82, 16.8, -39.2, 1.38, PODIUM);
-        // Approach corridor maples
-        buildMaple(71, 13.0, -12.6, 1.08);
-        buildMaple(72, -12.0, -9.2, 0.98);
+        // Dark-bark pink blossom trees framing far left & right edges just like the reference picture
+        buildMaple(81, -19.2, -37.2, 1.28, PODIUM);
+        buildMaple(82, 19.2, -37.2, 1.28, PODIUM);
+        buildMaple(71, 14.4, -12.6, 1.06);
+        buildMaple(72, -14.2, -11.4, 1.02);
         if (TIER !== "mobile") {
-          buildMaple(73, 9.6, -19.2, 0.88);
-          buildMaple(74, -14.8, -17.5, 1.04);
+          buildMaple(73, 12.2, -21.5, 0.9);
+          buildMaple(74, -15.8, -19.5, 0.98);
         }
       },
     ],

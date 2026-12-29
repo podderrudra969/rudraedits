@@ -1922,76 +1922,134 @@ export function texCourtyardSlate(size = 512): SurfaceMapsPBR {
   const ao = cvs(W, H);
   const ax = ao.getContext("2d")!;
   const rnd = mulberry32(314);
-  const sc = W / 1024;
+  const sc = W / 512;
 
-  x.fillStyle = "#161f2b";
+  // Dark rough mortar bed
+  x.fillStyle = "#0d1218";
   x.fillRect(0, 0, W, H);
-  hx.fillStyle = "#989898";
+  hx.fillStyle = "#1c1c1c";
   hx.fillRect(0, 0, W, H);
-  rx.fillStyle = "#989898";
+  rx.fillStyle = "#efefef";
   rx.fillRect(0, 0, W, H);
-  ax.fillStyle = "#f2f2f2";
+  ax.fillStyle = "#363636";
   ax.fillRect(0, 0, W, H);
 
-  const rows = 6;
+  const roundRect = (
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    pw: number,
+    ph: number,
+    rad: number
+  ) => {
+    const rr = Math.min(rad, pw * 0.4, ph * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(px + rr, py);
+    ctx.lineTo(px + pw - rr, py);
+    ctx.quadraticCurveTo(px + pw, py, px + pw, py + rr);
+    ctx.lineTo(px + pw, py + ph - rr);
+    ctx.quadraticCurveTo(px + pw, py + ph, px + pw - rr, py + ph);
+    ctx.lineTo(px + rr, py + ph);
+    ctx.quadraticCurveTo(px, py + ph, px, py + ph - rr);
+    ctx.lineTo(px, py + rr);
+    ctx.quadraticCurveTo(px, py, px + rr, py);
+    ctx.closePath();
+  };
+
+  const rows = 8;
   const rowH = H / rows;
   for (let row = 0; row < rows; row++) {
-    const cols = 4;
+    const cols = 4 + (row % 2);
     const colW = W / cols;
-    const offset = row % 2 === 0 ? 0 : colW * 0.5;
+    const offset = row % 2 === 0 ? 0 : colW * 0.48;
     for (let col = -1; col <= cols; col++) {
-      const px = col * colW + offset;
-      const py = row * rowH;
-      const tone = 0.78 + rnd() * 0.42;
-      const b = 34 * tone;
-      const g = 28 * tone;
-      const rr = 22 * tone;
-      x.fillStyle = hex(rr, g, b);
-      x.fillRect(px + 3 * sc, py + 3 * sc, colW - 6 * sc, rowH - 6 * sc);
+      const gap = (2.4 + rnd() * 1.4) * sc;
+      const px = col * colW + offset + gap;
+      const py = row * rowH + gap;
+      const pw = colW - gap * 2;
+      const ph = rowH - gap * 2;
+      const corner = (5 + rnd() * 3) * sc;
 
-      // Slight height variation per slab
-      const slabH = (128 + (rnd() - 0.5) * 44) | 0;
-      hx.fillStyle = hex(slabH, slabH, slabH);
-      hx.fillRect(px + 4 * sc, py + 4 * sc, colW - 8 * sc, rowH - 8 * sc);
+      const tone = 0.72 + rnd() * 0.48;
+      const cr = 34 * tone;
+      const cg = 42 * tone;
+      const cb = 52 * tone;
 
-      // Damp specular reflection patches on slate
-      const slabR = (96 + rnd() * 98) | 0;
-      rx.fillStyle = hex(slabR, slabR, slabR);
-      rx.fillRect(px + 3 * sc, py + 3 * sc, colW - 6 * sc, rowH - 6 * sc);
+      // Subtle beveled albedo crown
+      const ag = x.createRadialGradient(
+        px + pw * 0.48,
+        py + ph * 0.42,
+        pw * 0.08,
+        px + pw * 0.5,
+        py + ph * 0.5,
+        Math.max(pw, ph) * 0.65
+      );
+      ag.addColorStop(0, hex(cr * 1.28, cg * 1.28, cb * 1.28));
+      ag.addColorStop(0.75, hex(cr, cg, cb));
+      ag.addColorStop(1, hex(cr * 0.62, cg * 0.62, cb * 0.64));
+      x.fillStyle = ag;
+      roundRect(x, px, py, pw, ph, corner);
+      x.fill();
 
-      // Mortar seam + AO darkening
-      x.strokeStyle = "rgba(6,9,14,0.88)";
-      x.lineWidth = Math.max(1.5, 6 * sc);
-      x.strokeRect(px, py, colW, rowH);
-      hx.strokeStyle = "#222222";
-      hx.lineWidth = Math.max(2, 8 * sc);
-      hx.strokeRect(px, py, colW, rowH);
-      ax.strokeStyle = "#4c4c4c";
-      ax.lineWidth = Math.max(2.5, 10 * sc);
-      ax.strokeRect(px, py, colW, rowH);
+      // Domed height profile for crisp moonlight & amber edge catch
+      const hg = hx.createRadialGradient(
+        px + pw * 0.5,
+        py + ph * 0.5,
+        pw * 0.08,
+        px + pw * 0.5,
+        py + ph * 0.5,
+        Math.max(pw, ph) * 0.62
+      );
+      const peak = (178 + (rnd() - 0.5) * 46) | 0;
+      hg.addColorStop(0, hex(peak, peak, peak));
+      hg.addColorStop(0.72, hex(peak * 0.8, peak * 0.8, peak * 0.8));
+      hg.addColorStop(1, "#383838");
+      hx.fillStyle = hg;
+      roundRect(hx, px, py, pw, ph, corner);
+      hx.fill();
+
+      // Damp glossy stone crowns contrasted against rough mortar
+      const wetR = (48 + rnd() * 68) | 0;
+      rx.fillStyle = hex(wetR, wetR, wetR);
+      roundRect(rx, px + sc, py + sc, Math.max(2, pw - 2 * sc), Math.max(2, ph - 2 * sc), corner);
+      rx.fill();
+
+      // Soft cavity AO bright center
+      ax.fillStyle = "#ebebeb";
+      roundRect(ax, px + 2 * sc, py + 2 * sc, Math.max(2, pw - 4 * sc), Math.max(2, ph - 4 * sc), corner);
+      ax.fill();
     }
   }
 
-  // Fine mineral grain & damp dew streaks
+  // Fine mineral grain & micro-bump relief
   x.globalCompositeOperation = "overlay";
-  x.globalAlpha = 0.48;
-  x.drawImage(fbmCanvas(W, H, 511, 5, 4, 1.1), 0, 0);
+  x.globalAlpha = 0.42;
+  const fbmA = fbmCanvas(W, H, 511, 5, 4, 1.15);
+  x.drawImage(fbmA, 0, 0);
+  fbmA.width = 0;
+  fbmA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
-  hx.globalAlpha = 0.34;
-  hx.drawImage(fbmCanvas(W, H, 511, 4, 8, 1.15), 0, 0);
+  hx.globalAlpha = 0.28;
+  const fbmB = fbmCanvas(W, H, 511, 4, 8, 1.2);
+  hx.drawImage(fbmB, 0, 0);
+  fbmB.width = 0;
+  fbmB.height = 0;
   hx.globalAlpha = 1;
 
-  // Glossy moonlight puddles in low patches
+  // Glossy rain-damp streaks & puddle variation
   const pSize = Math.min(256, W);
   rx.globalCompositeOperation = "darken";
-  rx.globalAlpha = 0.72;
-  rx.drawImage(fbmCanvas(pSize, pSize, 709, 4, 3, 1.55), 0, 0, W, H);
+  rx.globalAlpha = 0.78;
+  const fbmC = fbmCanvas(pSize, pSize, 709, 4, 3, 1.55);
+  rx.drawImage(fbmC, 0, 0, W, H);
+  fbmC.width = 0;
+  fbmC.height = 0;
   rx.globalAlpha = 1;
   rx.globalCompositeOperation = "source-over";
 
-  const normal = normalFromHeight(h, 2.4);
+  const normal = normalFromHeight(h, 3.2);
   h.width = 0;
   h.height = 0;
   return {
