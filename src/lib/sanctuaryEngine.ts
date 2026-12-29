@@ -280,7 +280,7 @@ export function mountSanctuaryEngine(
     if (!LIB[k]) LIB[k] = f() as ReturnType<typeof texWood>;
     return LIB[k] as unknown as T;
   };
-  const texSize = () => (TIER === "mobile" ? 256 : 512);
+  const texSize = () => (TIER === "high" ? 1024 : TIER === "balanced" ? 512 : 256);
   const wallWood = () =>
     lib("wallWood", () => texWood(3, { boards: 7, size: texSize() }));
   const postWood = () =>
@@ -576,19 +576,19 @@ export function mountSanctuaryEngine(
     renderer.toneMapping = WANT_POST
       ? THREE.NoToneMapping
       : THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
-    renderer.setClearColor(0x0c1628, 1);
+    renderer.toneMappingExposure = 1.12;
+    renderer.setClearColor(0x081122, 1);
     if (WANT_SHADOW) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
     const rawAniso = renderer.capabilities.getMaxAnisotropy();
-    maxAniso = TIER === "mobile" ? Math.min(2, rawAniso) : TIER === "balanced" ? Math.min(4, rawAniso) : Math.min(8, rawAniso);
+    maxAniso = TIER === "mobile" ? Math.min(2, rawAniso) : TIER === "balanced" ? Math.min(8, rawAniso) : Math.min(16, rawAniso);
 
     scene = new THREE.Scene();
-    // Indigo-slate horizon fog matches sky dome horizon smoothly
-    scene.fog = new THREE.FogExp2(0x132038, 0.0118);
-    scene.background = new THREE.Color(0x0b1526);
+    // Deep midnight-indigo horizon fog blends misty mountains seamlessly with sky dome
+    scene.fog = new THREE.FogExp2(0x0c1930, 0.0112);
+    scene.background = new THREE.Color(0x081122);
 
     // Bake studio IBL reflections on desktop/tablet only; mobile uses crisp multi-light rig to avoid HalfFloat OOM crashes
     if (TIER !== "mobile" && !isSoftwareGl && canFloatRT) {
@@ -668,7 +668,7 @@ export function mountSanctuaryEngine(
   }
 
   function buildCourtyardAndPodium() {
-    const texSz = TIER === "mobile" ? 256 : 512;
+    const texSz = texSize();
     const wallT = texWall(texSz);
     const wallMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -750,14 +750,15 @@ export function mountSanctuaryEngine(
     curbs.castShadow = true;
     scene.add(curbs);
 
-    // Temple Stone Podium Terrace (reuses uploaded slate GPU textures)
+    // Temple Stone Podium & Damp Granite Staircase (subtle amber/moonlight sheen on treads)
     const platMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: slateMap,
         normalMap: slateNormal,
-        roughness: 0.78,
-        metalness: 0.08,
-        color: 0x718196,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        roughness: 0.44,
+        metalness: 0.16,
+        color: 0x7e8ea2,
       })
     );
     const plat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(42, PODIUM, 24)), platMat);
@@ -868,22 +869,22 @@ export function mountSanctuaryEngine(
     const rf = lib("roof", () => texRoof(texSize()));
     const tileMat = surface(rf, [1, 1], {
       color: 0x2d4154,
-      roughness: 0.34,
-      metalness: 0.3,
-      normal: 1.75,
+      roughness: 0.3,
+      metalness: 0.34,
+      normal: 1.95,
     });
     const paper = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffc07a,
-        emissive: new THREE.Color(0xff9438),
-        emissiveIntensity: 1.65,
+        color: 0xffcf8e,
+        emissive: new THREE.Color(0xff9b3d),
+        emissiveIntensity: 1.85,
         roughness: 0.85,
         metalness: 0.0,
       })
     );
     const grid = trackMat(
       new THREE.MeshBasicMaterial({
-        map: tx(texShoji(TIER === "mobile" ? 256 : 512)),
+        map: tx(texShoji(texSize())),
         transparent: true,
         depthWrite: false,
         fog: true,
@@ -1919,6 +1920,28 @@ export function mountSanctuaryEngine(
       WORLD.haze.push(h);
     }
 
+    // Soft silvery-blue mist drifting right around the pagoda eaves for cinematic depth
+    [-10, 11].forEach((mx, idx) => {
+      const eaveMist = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(34, 12)),
+        trackMat(
+          new THREE.MeshBasicMaterial({
+            map: hazeTex,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            fog: false,
+            opacity: 0.11 + idx * 0.03,
+          })
+        )
+      );
+      eaveMist.position.set(mx, PODIUM + 6.5 + idx * 3.8, TEMPLE_Z + 4.8);
+      eaveMist.renderOrder = 3;
+      eaveMist.userData = { sp: 0.03 + idx * 0.015, ph: idx * 2.1, x0: mx };
+      scene.add(eaveMist);
+      WORLD.haze.push(eaveMist);
+    });
+
     // Moonlit silver & soft warm fireflies drifting across the wildflower meadow
     const N = TIER === "mobile" ? 75 : TIER === "balanced" ? 180 : 320;
     const pos = new Float32Array(N * 3);
@@ -2301,12 +2324,12 @@ export function mountSanctuaryEngine(
           tB: { value: null },
           uRes: { value: new THREE.Vector2(w, h) },
           uT: { value: 0 },
-          uBloom: { value: 0.34 },
-          uGrain: { value: 0.006 },
-          uVig: { value: 0.85 },
-          uExp: { value: 1.02 },
+          uBloom: { value: 0.38 },
+          uGrain: { value: 0.005 },
+          uVig: { value: 0.78 },
+          uExp: { value: 1.06 },
           uFade: { value: 1 },
-          uSat: { value: 1.08 },
+          uSat: { value: 1.14 },
         },
         vertexShader: QUAD_VS,
         fragmentShader:
@@ -2319,10 +2342,14 @@ export function mountSanctuaryEngine(
           " vec3 c = texture2D(tS, vUv).rgb + texture2D(tB, vUv).rgb * uBloom;\n" +
           " c *= uExp;\n" +
           " c = aces(c);\n" +
+          " // Gentle S-curve contrast for crisp midnight-indigo depth\n" +
+          " c = mix(c, c * c * (3.0 - 2.0 * c), 0.16);\n" +
           " float l = dot(c, vec3(0.2126,0.7152,0.0722));\n" +
           " c = mix(vec3(l), c, uSat);\n" +
-          " c = mix(c, c*vec3(0.86,0.96,1.12), smoothstep(0.5,0.0,l)*0.48);\n" +
-          " float v = smoothstep(1.25, 0.28, length(d*vec2(1.0,0.94))*1.4);\n" +
+          " // Cool midnight-indigo shadow split-tone + warm golden lantern highlight nudge\n" +
+          " c = mix(c, c*vec3(0.84,0.93,1.14), smoothstep(0.52,0.0,l)*0.48);\n" +
+          " c = mix(c, c*vec3(1.06,1.02,0.94), smoothstep(0.58,0.98,l)*0.22);\n" +
+          " float v = smoothstep(1.28, 0.30, length(d*vec2(1.0,0.94))*1.38);\n" +
           " c *= mix(1.0, v, uVig);\n" +
           " float g = fract(sin(dot(vUv*uRes + uT*137.0, vec2(12.9898,78.233)))*43758.5453);\n" +
           " c += (g-0.5)*uGrain;\n" +
@@ -2773,7 +2800,7 @@ export function mountSanctuaryEngine(
           moonRadius: MOON_BASE.r,
           cloudOctaves: TIER === "mobile" ? 3 : 5,
           starCount: TIER === "mobile" ? 520 : TIER === "balanced" ? 1050 : 1600,
-          lunarSize: TIER === "mobile" ? 256 : 512,
+          lunarSize: TIER === "high" ? 1024 : TIER === "balanced" ? 512 : 256,
           mobile: TIER === "mobile",
           maxAniso,
           trackGeo,

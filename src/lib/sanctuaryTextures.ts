@@ -186,17 +186,41 @@ export function texWall(size = 512): SurfaceMaps {
   x.fillRect(0, 0, W, H);
   x.globalCompositeOperation = "overlay";
   x.globalAlpha = 0.82;
-  x.drawImage(fbmCanvas(W, H, 41, 6, 3, 1), 0, 0);
+  const wNoiseA = fbmCanvas(W, H, 41, 6, 3, 1);
+  x.drawImage(wNoiseA, 0, 0);
+  wNoiseA.width = 0;
+  wNoiseA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
   const rnd = mulberry32(7);
-  for (let i = 1; i < 6; i++) {
-    const y = (H / 6) * i;
-    x.fillStyle = "rgba(0,0,0,.45)";
-    x.fillRect(0, y - 1.5, W, 3);
-    x.fillStyle = "rgba(190,205,205,.05)";
-    x.fillRect(0, y + 2, W, 2);
+  // Staggered carved stone retaining wall courses with moss & deep mortar joints
+  const courses = 7;
+  for (let i = 0; i < courses; i++) {
+    const y = (H / courses) * i;
+    const ch = H / courses;
+    if (i > 0) {
+      x.fillStyle = "rgba(4,7,10,.62)";
+      x.fillRect(0, y - 2, W, 3.5);
+      x.fillStyle = "rgba(182,202,216,.07)";
+      x.fillRect(0, y + 2, W, 2);
+      // Damp moss line creeping along carved course joints
+      if (rnd() > 0.35) {
+        x.fillStyle = "rgba(38,68,42,.22)";
+        x.fillRect(rnd() * W * 0.4, y - 2, W * (0.25 + rnd() * 0.4), 4);
+      }
+    }
+    const cols = 4 + (i % 2);
+    const offset = (i % 2) * (W / cols) * 0.5;
+    for (let j = 0; j <= cols; j++) {
+      const vx = ((W / cols) * j + offset) % W;
+      const tone = rnd();
+      x.fillStyle =
+        tone > 0.5 ? "rgba(155,176,196,.045)" : "rgba(0,0,0,.08)";
+      x.fillRect(vx, y + 2, W / cols - 2, ch - 4);
+      x.fillStyle = "rgba(4,7,10,.48)";
+      x.fillRect(vx - 1, y, 2.5, ch);
+    }
   }
   for (let i = 0; i < 6; i++) {
     for (let j = 0; j < 4; j++) {
@@ -213,7 +237,7 @@ export function texWall(size = 512): SurfaceMaps {
       x.fill();
     }
   }
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 160; i++) {
     const sx = rnd() * W;
     const w = (0.6 + rnd() * 3.4) * (W / 1024);
     const top = rnd() * H * 0.5;
@@ -223,16 +247,19 @@ export function texWall(size = 512): SurfaceMaps {
     g.addColorStop(0, "rgba(0,0,0,0)");
     g.addColorStop(
       0.25,
-      dark ? "rgba(0,0,0,.20)" : "rgba(170,195,200,.045)"
+      dark ? "rgba(0,0,0,.22)" : "rgba(170,198,216,.055)"
     );
     g.addColorStop(1, "rgba(0,0,0,0)");
     x.fillStyle = g;
     x.fillRect(sx, top, w, len);
   }
   const micro = Math.min(256, W);
-  x.globalAlpha = 0.16;
+  x.globalAlpha = 0.18;
   x.globalCompositeOperation = "overlay";
-  x.drawImage(fbmCanvas(micro, micro, 91, 3, Math.min(128, micro >> 1), 1.4), 0, 0, W, H);
+  const wNoiseB = fbmCanvas(micro, micro, 91, 3, Math.min(128, micro >> 1), 1.4);
+  x.drawImage(wNoiseB, 0, 0, W, H);
+  wNoiseB.width = 0;
+  wNoiseB.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
@@ -241,7 +268,10 @@ export function texWall(size = 512): SurfaceMaps {
   hx.fillStyle = "#808080";
   hx.fillRect(0, 0, W, H);
   hx.globalAlpha = 0.5;
-  hx.drawImage(fbmCanvas(W, H, 41, 5, 6, 1), 0, 0);
+  const wNoiseC = fbmCanvas(W, H, 41, 5, 6, 1);
+  hx.drawImage(wNoiseC, 0, 0);
+  wNoiseC.width = 0;
+  wNoiseC.height = 0;
   hx.globalAlpha = 1;
   for (let i = 1; i < 6; i++) {
     hx.fillStyle = "#2a2a2a";
@@ -969,60 +999,69 @@ export function texRoof(size = 512): SurfaceMaps {
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
   const hx = h.getContext("2d")!;
-  x.fillStyle = "#151c20";
+  const sc = W / 512;
+  x.fillStyle = "#16202b";
   x.fillRect(0, 0, W, H);
-  hx.fillStyle = "#606060";
+  hx.fillStyle = "#5c5c5c";
   hx.fillRect(0, 0, W, H);
-  const ribs = 14;
+  const ribs = W >= 512 ? 18 : 14;
   const s = W / ribs;
   for (let i = 0; i < ribs; i++) {
+    // Curved ceramic kawara tile rib shading with cool moonlight glaze
     const g = x.createLinearGradient(i * s, 0, (i + 1) * s, 0);
-    g.addColorStop(0, "rgba(0,0,0,.62)");
-    g.addColorStop(0.3, "rgba(148,178,192,.13)");
-    g.addColorStop(0.66, "rgba(84,110,124,.05)");
-    g.addColorStop(1, "rgba(0,0,0,.62)");
+    g.addColorStop(0, "rgba(4,7,12,.72)");
+    g.addColorStop(0.28, "rgba(154,188,218,.18)");
+    g.addColorStop(0.52, "rgba(196,220,242,.22)");
+    g.addColorStop(0.76, "rgba(86,118,142,.08)");
+    g.addColorStop(1, "rgba(4,7,12,.72)");
     x.fillStyle = g;
     x.fillRect(i * s, 0, s, H);
-    x.fillStyle = "rgba(0,0,0,.50)";
-    x.fillRect(i * s - 3, 0, 6, H);
-    x.fillStyle = "rgba(168,196,208,.09)";
-    x.fillRect(i * s - 1.2, 0, 1.6, H);
+    x.fillStyle = "rgba(3,5,9,.56)";
+    x.fillRect(i * s - 2.2 * sc, 0, 4.4 * sc, H);
+    x.fillStyle = "rgba(210,232,248,.18)";
+    x.fillRect(i * s - 0.8 * sc, 0, 1.4 * sc, H);
     const hg = hx.createLinearGradient(i * s, 0, (i + 1) * s, 0);
-    hg.addColorStop(0, "#2c2c2c");
-    hg.addColorStop(0.5, "#eaeaea");
-    hg.addColorStop(1, "#2c2c2c");
+    hg.addColorStop(0, "#1d1d1d");
+    hg.addColorStop(0.45, "#f2f2f2");
+    hg.addColorStop(0.55, "#ffffff");
+    hg.addColorStop(1, "#1d1d1d");
     hx.fillStyle = hg;
     hx.fillRect(i * s, 0, s, H);
   }
   const rnd = mulberry32(211);
-  for (let y = 0; y < H; y += H / 9) {
-    x.fillStyle = "rgba(0,0,0,.34)";
-    x.fillRect(0, y, W, 3.5);
-    hx.fillStyle = "rgba(0,0,0,.55)";
-    hx.fillRect(0, y, W, 3.5);
-    hx.fillStyle = "rgba(255,255,255,.28)";
-    hx.fillRect(0, y + 3.5, W, 2);
-    for (let i = 0; i < 26; i++) {
+  const courses = 10;
+  for (let y = 0; y < H; y += H / courses) {
+    x.fillStyle = "rgba(3,5,9,.46)";
+    x.fillRect(0, y, W, 3.8 * sc);
+    // Crisp moonlight catch lip on each ceramic tile overlap
+    x.fillStyle = "rgba(192,218,240,.14)";
+    x.fillRect(0, y + 3.8 * sc, W, 1.8 * sc);
+    hx.fillStyle = "rgba(0,0,0,.64)";
+    hx.fillRect(0, y, W, 3.8 * sc);
+    hx.fillStyle = "rgba(255,255,255,.38)";
+    hx.fillRect(0, y + 3.8 * sc, W, 2.2 * sc);
+    const speckN = Math.round(30 * Math.max(0.6, sc));
+    for (let i = 0; i < speckN; i++) {
       x.fillStyle =
-        rnd() > 0.5 ? "rgba(0,0,0,.30)" : "rgba(96,116,92,.10)";
-      x.fillRect(rnd() * W, y + 1, 2 + rnd() * 9, 2 + rnd() * 3);
+        rnd() > 0.45 ? "rgba(0,0,0,.32)" : "rgba(74,108,82,.16)";
+      x.fillRect(rnd() * W, y + 1, (2 + rnd() * 9) * sc, (2 + rnd() * 3) * sc);
     }
   }
   x.globalCompositeOperation = "overlay";
-  x.globalAlpha = 0.46;
-  const rfNoiseA = fbmCanvas(Math.min(256, W), Math.min(256, H), 211, 5, 3, 1);
+  x.globalAlpha = 0.44;
+  const rfNoiseA = fbmCanvas(Math.min(512, W), Math.min(512, H), 211, 5, 4, 1.05);
   x.drawImage(rfNoiseA, 0, 0, W, H);
   rfNoiseA.width = 0;
   rfNoiseA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
-  hx.globalAlpha = 0.3;
-  const rfNoiseB = fbmCanvas(Math.min(256, W), Math.min(256, H), 213, 4, 16, 1.2);
+  hx.globalAlpha = 0.34;
+  const rfNoiseB = fbmCanvas(Math.min(512, W), Math.min(512, H), 213, 4, 16, 1.25);
   hx.drawImage(rfNoiseB, 0, 0, W, H);
   rfNoiseB.width = 0;
   rfNoiseB.height = 0;
   hx.globalAlpha = 1;
-  const normal = normalFromHeight(h, 2.2);
+  const normal = normalFromHeight(h, 2.9);
   h.width = 0;
   h.height = 0;
   return { map: c, normal };
@@ -2021,35 +2060,46 @@ export function texCourtyardSlate(size = 512): SurfaceMapsPBR {
     }
   }
 
+  // Subtle moss creeping along wet cobblestone crevices
+  const mossCount = Math.round(90 * Math.max(0.4, sc));
+  for (let i = 0; i < mossCount; i++) {
+    const mx = rnd() * W;
+    const my = Math.round(rnd() * rows) * rowH + (rnd() - 0.5) * 4 * sc;
+    x.fillStyle = `rgba(34,62,38,${0.18 + rnd() * 0.22})`;
+    x.beginPath();
+    x.ellipse(mx, my, (3 + rnd() * 8) * sc, (1.6 + rnd() * 3) * sc, rnd() * TAU, 0, TAU);
+    x.fill();
+  }
+
   // Fine mineral grain & micro-bump relief
   x.globalCompositeOperation = "overlay";
-  x.globalAlpha = 0.42;
-  const fbmA = fbmCanvas(W, H, 511, 5, 4, 1.15);
-  x.drawImage(fbmA, 0, 0);
+  x.globalAlpha = 0.44;
+  const fbmA = fbmCanvas(Math.min(512, W), Math.min(512, H), 511, 5, 5, 1.18);
+  x.drawImage(fbmA, 0, 0, W, H);
   fbmA.width = 0;
   fbmA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
-  hx.globalAlpha = 0.28;
-  const fbmB = fbmCanvas(W, H, 511, 4, 8, 1.2);
-  hx.drawImage(fbmB, 0, 0);
+  hx.globalAlpha = 0.32;
+  const fbmB = fbmCanvas(Math.min(512, W), Math.min(512, H), 511, 4, 10, 1.24);
+  hx.drawImage(fbmB, 0, 0, W, H);
   fbmB.width = 0;
   fbmB.height = 0;
   hx.globalAlpha = 1;
 
   // Glossy rain-damp streaks & puddle variation
-  const pSize = Math.min(256, W);
+  const pSize = Math.min(512, W);
   rx.globalCompositeOperation = "darken";
-  rx.globalAlpha = 0.78;
-  const fbmC = fbmCanvas(pSize, pSize, 709, 4, 3, 1.55);
+  rx.globalAlpha = 0.84;
+  const fbmC = fbmCanvas(pSize, pSize, 709, 4, 3, 1.65);
   rx.drawImage(fbmC, 0, 0, W, H);
   fbmC.width = 0;
   fbmC.height = 0;
   rx.globalAlpha = 1;
   rx.globalCompositeOperation = "source-over";
 
-  const normal = normalFromHeight(h, 3.2);
+  const normal = normalFromHeight(h, 4.0);
   h.width = 0;
   h.height = 0;
   return {

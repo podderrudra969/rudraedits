@@ -77,11 +77,11 @@ void main() {
   vec3 dir = normalize(vWorldDir);
   float elev = clamp(dir.y, -0.2, 1.0);
 
-  // Indigo twilight-to-midnight vertical gradient
-  vec3 horizonCol = vec3(0.078, 0.132, 0.245);
-  vec3 midCol     = vec3(0.028, 0.056, 0.138);
-  vec3 zenithCol  = vec3(0.008, 0.015, 0.044);
-  vec3 belowCol   = vec3(0.018, 0.032, 0.068);
+  // Deep midnight-indigo twilight gradient matching the reference color grade
+  vec3 horizonCol = vec3(0.088, 0.148, 0.272);
+  vec3 midCol     = vec3(0.024, 0.052, 0.132);
+  vec3 zenithCol  = vec3(0.006, 0.013, 0.038);
+  vec3 belowCol   = vec3(0.014, 0.028, 0.064);
 
   vec3 col = mix(horizonCol, midCol, smoothstep(0.0, 0.28, max(elev, 0.0)));
   col = mix(col, zenithCol, smoothstep(0.22, 0.85, max(elev, 0.0)));
@@ -99,14 +99,14 @@ void main() {
   float mwNoise = fbmClouds(dir.xz * 3.4 + dir.y * 2.1);
   col += vec3(0.042, 0.058, 0.112) * mwBand * (0.45 + 0.75 * mwNoise);
 
-  // Crisp silver lunar Mie scattering halo & wide atmospheric wash
+  // Luminous silvery-blue Mie scattering halo & wide atmospheric wash
   float mu = max(dot(dir, normalize(uMoonDir)), 1e-4);
-  float wideGlow = pow(mu, 5.5) * 0.18;
-  float midHalo = pow(mu, 28.0) * 0.34;
-  float tightCorona = pow(mu, 160.0) * 0.55;
-  col += vec3(0.56, 0.68, 0.92) * wideGlow;
-  col += vec3(0.76, 0.84, 0.98) * midHalo;
-  col += vec3(0.92, 0.96, 1.0) * tightCorona;
+  float wideGlow = pow(mu, 4.8) * 0.24;
+  float midHalo = pow(mu, 24.0) * 0.42;
+  float tightCorona = pow(mu, 140.0) * 0.68;
+  col += vec3(0.54, 0.68, 0.94) * wideGlow;
+  col += vec3(0.76, 0.86, 1.0) * midHalo;
+  col += vec3(0.94, 0.97, 1.0) * tightCorona;
 
   // Drifting volumetric-style FBM night clouds (2 parallax decks)
   if (elev > 0.01) {
@@ -386,8 +386,8 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
           float radFade = smoothstep(0.06, 0.22, dist) * smoothstep(0.68, 0.16, dist);
           float coreFade = smoothstep(0.76, 0.26, dist) * 0.26;
           float edgeMask = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x) * smoothstep(0.0, 0.2, vUv.y);
-          float alpha = (rays * radFade * 0.42 + coreFade * downFan * 0.5) * edgeMask;
-          vec3 col = mix(vec3(0.46, 0.64, 0.90), vec3(0.84, 0.92, 1.0), clamp(rayA, 0.0, 1.0));
+          float alpha = (rays * radFade * 0.52 + coreFade * downFan * 0.56) * edgeMask;
+          vec3 col = mix(vec3(0.48, 0.66, 0.94), vec3(0.88, 0.94, 1.0), clamp(rayA, 0.0, 1.0));
           gl_FragColor = vec4(col, alpha);
         }
       `,
