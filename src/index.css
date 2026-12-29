@@ -202,7 +202,7 @@
   height: 100%;
   display: block;
   z-index: 0;
-  background: #05070a;
+  background: #0b1526;
   pointer-events: none;
 }
 
@@ -212,9 +212,9 @@
   z-index: 25;
   pointer-events: none;
   background: radial-gradient(
-    125% 95% at 50% 42%,
-    transparent 40%,
-    rgba(2, 4, 6, 0.56) 100%
+    130% 98% at 50% 44%,
+    transparent 44%,
+    rgba(6, 10, 22, 0.52) 100%
   );
 }
 

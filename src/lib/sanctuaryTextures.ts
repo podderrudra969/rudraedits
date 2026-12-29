@@ -133,12 +133,8 @@ export function fbmCanvas(
 export function normalFromHeight(hc: HTMLCanvasElement, strength = 2.4) {
   const W = hc.width;
   const H = hc.height;
-  const b = cvs(W, H);
-  const bx = b.getContext("2d")!;
-  bx.filter = "blur(1.1px)";
-  bx.drawImage(hc, 0, 0);
-  bx.filter = "none";
-  const src = bx.getImageData(0, 0, W, H).data;
+  const hx = hc.getContext("2d")!;
+  const src = hx.getImageData(0, 0, W, H).data;
   const out = cvs(W, H);
   const ox = out.getContext("2d")!;
   const im = ox.createImageData(W, H);
@@ -147,8 +143,17 @@ export function normalFromHeight(hc: HTMLCanvasElement, strength = 2.4) {
     src[(((y + H) % H) * W + ((x + W) % W)) * 4] / 255;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const gx = (at(x + 1, y) - at(x - 1, y)) * strength;
-      const gy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      // 3x3 Sobel kernel: smoother than central differences without Skia offscreen blur allocations
+      const tl = at(x - 1, y - 1);
+      const t = at(x, y - 1);
+      const tr = at(x + 1, y - 1);
+      const l = at(x - 1, y);
+      const r = at(x + 1, y);
+      const bl = at(x - 1, y + 1);
+      const b = at(x, y + 1);
+      const br = at(x + 1, y + 1);
+      const gx = ((tr + 2 * r + br) - (tl + 2 * l + bl)) * 0.25 * strength;
+      const gy = ((bl + 2 * b + br) - (tl + 2 * t + tr)) * 0.25 * strength;
       const nx = -gx;
       const ny = gy;
       const nz = 1;
@@ -170,9 +175,9 @@ export interface SurfaceMaps {
   rough?: HTMLCanvasElement;
 }
 
-export function texWall(): SurfaceMaps {
-  const W = 1024;
-  const H = 1024;
+export function texWall(size = 512): SurfaceMaps {
+  const W = size;
+  const H = size;
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   x.fillStyle = "#10161a";
@@ -193,21 +198,22 @@ export function texWall(): SurfaceMaps {
   }
   for (let i = 0; i < 6; i++) {
     for (let j = 0; j < 4; j++) {
-      const cx2 = (W / 4) * (j + 0.5) + (rnd() - 0.5) * 14;
+      const cx2 = (W / 4) * (j + 0.5) + (rnd() - 0.5) * 14 * (W / 1024);
       const cy = (H / 6) * (i + 0.5);
-      const g = x.createRadialGradient(cx2, cy, 1, cx2, cy, 11);
+      const rr = 11 * (W / 1024);
+      const g = x.createRadialGradient(cx2, cy, 1, cx2, cy, Math.max(2, rr));
       g.addColorStop(0, "rgba(0,0,0,.5)");
       g.addColorStop(0.7, "rgba(0,0,0,.18)");
       g.addColorStop(1, "rgba(0,0,0,0)");
       x.fillStyle = g;
       x.beginPath();
-      x.arc(cx2, cy, 11, 0, TAU);
+      x.arc(cx2, cy, Math.max(2, rr), 0, TAU);
       x.fill();
     }
   }
-  for (let i = 0; i < 190; i++) {
+  for (let i = 0; i < 140; i++) {
     const sx = rnd() * W;
-    const w = 0.6 + rnd() * 3.4;
+    const w = (0.6 + rnd() * 3.4) * (W / 1024);
     const top = rnd() * H * 0.5;
     const len = H * (0.4 + rnd() * 0.7);
     const g = x.createLinearGradient(0, top, 0, top + len);
@@ -221,9 +227,10 @@ export function texWall(): SurfaceMaps {
     x.fillStyle = g;
     x.fillRect(sx, top, w, len);
   }
+  const micro = Math.min(256, W);
   x.globalAlpha = 0.16;
   x.globalCompositeOperation = "overlay";
-  x.drawImage(fbmCanvas(512, 512, 91, 3, 128, 1.4), 0, 0, W, H);
+  x.drawImage(fbmCanvas(micro, micro, 91, 3, Math.min(128, micro >> 1), 1.4), 0, 0, W, H);
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
@@ -238,7 +245,10 @@ export function texWall(): SurfaceMaps {
     hx.fillStyle = "#2a2a2a";
     hx.fillRect(0, (H / 6) * i - 2, W, 4);
   }
-  return { map: c, normal: normalFromHeight(h, 2.0) };
+  const normal = normalFromHeight(h, 2.0);
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal };
 }
 
 export function texFloor(): SurfaceMaps {
@@ -760,9 +770,9 @@ export function texLacquer(): SurfaceMaps {
   return { map: c, normal: normalFromHeight(h, 2.2), rough: r };
 }
 
-export function texShoji() {
-  const W = 1024;
-  const H = 768;
+export function texShoji(width = 512) {
+  const W = width;
+  const H = Math.round(width * 0.75);
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   x.clearRect(0, 0, W, H);
@@ -771,7 +781,8 @@ export function texShoji() {
   x.strokeStyle = "rgba(10,8,7,.88)";
   const cols = 12;
   const rows = 9;
-  x.lineWidth = 5;
+  const s = W / 1024;
+  x.lineWidth = Math.max(1.5, 5 * s);
   for (let i = 1; i < cols; i++) {
     x.beginPath();
     x.moveTo((W / cols) * i, 0);
@@ -784,7 +795,7 @@ export function texShoji() {
     x.lineTo(W, (H / rows) * j);
     x.stroke();
   }
-  x.lineWidth = 13;
+  x.lineWidth = Math.max(3.5, 13 * s);
   x.strokeStyle = "rgba(8,6,5,.95)";
   x.strokeRect(0, 0, W, H);
   x.beginPath();
@@ -1551,3 +1562,439 @@ export function texBranchCutout(seed: number) {
   x.globalAlpha = 1;
   return c;
 }
+
+export interface LunarPBRMaps {
+  map: HTMLCanvasElement;
+  normal: HTMLCanvasElement;
+  height: Float32Array;
+  heightSize: number;
+  rough: HTMLCanvasElement;
+}
+
+export function texLunarPBR(size = 512): LunarPBRMaps {
+  const W = size;
+  const H = Math.max(256, size >> 1);
+  const rnd = mulberry32(4207);
+  const n1 = noise2D(1013);
+  const n2 = noise2D(2029);
+
+  // Equirectangular height field with lunar maria basins + multi-scale craters
+  const height = new Float32Array(W * H);
+  const craters: {
+    u: number;
+    v: number;
+    rad: number;
+    depth: number;
+    rim: number;
+    peak: number;
+    ray: boolean;
+  }[] = [];
+
+  // Major maria (smooth dark basalt basins on front-facing hemisphere around u=0.5)
+  const maria: [number, number, number, number][] = [
+    [0.44, 0.46, 0.16, 0.34],
+    [0.54, 0.38, 0.12, 0.30],
+    [0.39, 0.36, 0.11, 0.28],
+    [0.58, 0.52, 0.11, 0.26],
+    [0.49, 0.58, 0.09, 0.22],
+    [0.34, 0.54, 0.08, 0.24],
+    [0.64, 0.42, 0.07, 0.22],
+    [0.20, 0.44, 0.13, 0.20],
+    [0.78, 0.50, 0.12, 0.22],
+  ];
+
+  // Generate layered craters (large iconic craters + dense micro-craters)
+  for (let i = 0; i < 165; i++) {
+    const u = rnd();
+    const v = 0.14 + rnd() * 0.72;
+    const isBig = i < 18;
+    const isMed = i >= 18 && i < 65;
+    const rad = isBig
+      ? 0.028 + rnd() * 0.036
+      : isMed
+        ? 0.012 + rnd() * 0.018
+        : 0.005 + rnd() * 0.009;
+    craters.push({
+      u,
+      v,
+      rad,
+      depth: isBig ? 0.28 : isMed ? 0.19 : 0.11,
+      rim: isBig ? 0.16 : isMed ? 0.10 : 0.055,
+      peak: isBig && rnd() > 0.35 ? 0.11 : 0,
+      ray: i < 4,
+    });
+  }
+
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);
+    const phi = v * Math.PI;
+    const sinPhi = Math.max(0.22, Math.sin(phi));
+    const cosPhi = Math.cos(phi);
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const theta = u * TAU;
+      const sx = Math.cos(theta) * sinPhi;
+      const sy = cosPhi;
+      const sz = Math.sin(theta) * sinPhi;
+
+      // Seamless 3D-projected FBM regolith terrain
+      let h =
+        0.52 +
+        0.2 * fbm(n1, sx * 2.1 + sy * 1.4, sz * 2.1 - sy * 0.9, 5, 2.08, 0.52) +
+        0.09 * fbm(n2, sx * 6.5 - sy * 3.1, sz * 6.5 + sx * 1.8, 4, 2.15, 0.5);
+
+      // Depress maria basins
+      for (let m = 0; m < maria.length; m++) {
+        const [mu, mv, mr, md] = maria[m];
+        let du = Math.abs(u - mu);
+        if (du > 0.5) du = 1 - du;
+        const dv = v - mv;
+        const dist = Math.hypot(du * sinPhi * 1.25, dv);
+        if (dist < mr * 1.45) {
+          const t = clamp(1 - dist / (mr * 1.45), 0, 1);
+          h -= md * t * t * (3 - 2 * t) * 0.72;
+        }
+      }
+
+      // Stamp crater bowls, raised rims & central peaks
+      for (let c = 0; c < craters.length; c++) {
+        const cr = craters[c];
+        let du = u - cr.u;
+        if (du > 0.5) du -= 1;
+        if (du < -0.5) du += 1;
+        const dv = v - cr.v;
+        const d = Math.hypot(du * sinPhi * 1.4, dv) / cr.rad;
+        if (d < 1.55) {
+          if (d < 1.0) {
+            const bowl = Math.cos(d * Math.PI * 0.5);
+            h -= cr.depth * bowl * bowl;
+            if (cr.peak > 0 && d < 0.28) {
+              const pk = 1 - d / 0.28;
+              h += cr.peak * pk * pk;
+            }
+          }
+          const rimT = Math.exp(-Math.pow((d - 1.02) / 0.22, 2));
+          h += cr.rim * rimT;
+        }
+      }
+
+      height[y * W + x] = clamp(h, 0, 1);
+    }
+  }
+
+  const mapC = cvs(W, H);
+  const mx = mapC.getContext("2d")!;
+  const mapImg = mx.createImageData(W, H);
+  const md = mapImg.data;
+
+  const hC = cvs(W, H);
+  const hx = hC.getContext("2d")!;
+  const hImg = hx.createImageData(W, H);
+  const hd = hImg.data;
+
+  const rC = cvs(W, H);
+  const rx = rC.getContext("2d")!;
+  const rImg = rx.createImageData(W, H);
+  const rd = rImg.data;
+
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);
+    const phi = v * Math.PI;
+    const sinPhi = Math.max(0.22, Math.sin(phi));
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const idx = y * W + x;
+      const h = height[idx];
+
+      // Maria darkening mask
+      let mariaMask = 0;
+      for (let m = 0; m < maria.length; m++) {
+        const [mu, mv, mr, mdk] = maria[m];
+        let du = Math.abs(u - mu);
+        if (du > 0.5) du = 1 - du;
+        const dv = v - mv;
+        const dist = Math.hypot(du * sinPhi * 1.25, dv);
+        if (dist < mr * 1.35) {
+          const t = clamp(1 - dist / (mr * 1.35), 0, 1);
+          mariaMask = Math.max(mariaMask, t * t * mdk * 1.75);
+        }
+      }
+
+      // Fine regolith speckle
+      const grain = fbm(n2, u * 36, v * 18, 3, 2.2, 0.5) * 0.5 + 0.5;
+      const highland = clamp(0.68 + (h - 0.5) * 0.58 + (grain - 0.5) * 0.14, 0.3, 1.0);
+      const albedo = clamp(highland * (1 - mariaMask * 0.42), 0.28, 0.96);
+
+      // Cool silver-platinum lunar regolith tint
+      const p = idx * 4;
+      md[p] = clamp(albedo * 236, 0, 255);
+      md[p + 1] = clamp(albedo * 241, 0, 255);
+      md[p + 2] = clamp(albedo * 252, 0, 255);
+      md[p + 3] = 255;
+
+      const hv = clamp(h * 255, 0, 255);
+      hd[p] = hd[p + 1] = hd[p + 2] = hv;
+      hd[p + 3] = 255;
+
+      // Maria basalt is subtly smoother than dusty highland regolith
+      const roughVal = clamp((0.92 - mariaMask * 0.14 + (grain - 0.5) * 0.08) * 255, 175, 252);
+      rd[p] = rd[p + 1] = rd[p + 2] = roughVal;
+      rd[p + 3] = 255;
+    }
+  }
+
+  mx.putImageData(mapImg, 0, 0);
+  hx.putImageData(hImg, 0, 0);
+  rx.putImageData(rImg, 0, 0);
+
+  // Subtle bright ejecta rays radiating from 4 iconic craters
+  mx.save();
+  mx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 4; i++) {
+    const cr = craters[i];
+    const cx = cr.u * W;
+    const cy = cr.v * H;
+    const count = 24;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * TAU + (rnd() - 0.5) * 0.22;
+      const len = (0.08 + rnd() * 0.18) * W;
+      const x1 = cx + Math.cos(a) * len;
+      const y1 = cy + Math.sin(a) * len * 0.55;
+      const g = mx.createLinearGradient(cx, cy, x1, y1);
+      g.addColorStop(0, "rgba(230,238,255,0.22)");
+      g.addColorStop(0.35, "rgba(220,230,250,0.09)");
+      g.addColorStop(1, "rgba(220,230,250,0)");
+      mx.strokeStyle = g;
+      mx.lineWidth = 1.1 + rnd() * 2.1;
+      mx.beginPath();
+      mx.moveTo(cx, cy);
+      mx.lineTo(x1, y1);
+      mx.stroke();
+    }
+  }
+  mx.restore();
+
+  return {
+    map: mapC,
+    normal: normalFromHeight(hC, 4.2),
+    height,
+    heightSize: W,
+    rough: rC,
+  };
+}
+
+export interface SurfaceMapsPBR extends SurfaceMaps {
+  rough: HTMLCanvasElement;
+  ao: HTMLCanvasElement;
+}
+
+export function texMeadowGround(size = 512): SurfaceMapsPBR {
+  const W = size;
+  const H = size;
+  const c = cvs(W, H);
+  const x = c.getContext("2d")!;
+  const h = cvs(W, H);
+  const hx = h.getContext("2d")!;
+  const r = cvs(W, H);
+  const rx = r.getContext("2d")!;
+  const ao = cvs(W, H);
+  const ax = ao.getContext("2d")!;
+  const rnd = mulberry32(911);
+
+  x.fillStyle = "#16241b";
+  x.fillRect(0, 0, W, H);
+  x.globalCompositeOperation = "overlay";
+  x.globalAlpha = 0.68;
+  x.drawImage(fbmCanvas(W, H, 137, 5, 4, 1.15), 0, 0);
+  x.globalAlpha = 1;
+  x.globalCompositeOperation = "source-over";
+
+  hx.fillStyle = "#7c7c7c";
+  hx.fillRect(0, 0, W, H);
+  hx.globalAlpha = 0.72;
+  hx.drawImage(fbmCanvas(W, H, 137, 4, 6, 1.25), 0, 0);
+  hx.globalAlpha = 1;
+
+  rx.fillStyle = "#e0e0e0";
+  rx.fillRect(0, 0, W, H);
+  ax.fillStyle = "#dcdcdc";
+  ax.fillRect(0, 0, W, H);
+
+  // Soil clumps, pebbles, moss patches and organic litter
+  const count = Math.round(2800 * (W / 512));
+  const sc = W / 512;
+  for (let i = 0; i < count; i++) {
+    const px = rnd() * W;
+    const py = rnd() * H;
+    const rad = (0.8 + rnd() * 3.8) * sc;
+    const pick = rnd();
+    if (pick < 0.45) {
+      x.fillStyle = `rgba(${(20 + rnd() * 18) | 0},${(42 + rnd() * 28) | 0},${(24 + rnd() * 18) | 0},${0.16 + rnd() * 0.28})`;
+      hx.fillStyle = "rgba(255,255,255,0.12)";
+      rx.fillStyle = "rgba(235,235,235,0.35)";
+    } else if (pick < 0.82) {
+      x.fillStyle = `rgba(${(14 + rnd() * 16) | 0},${(18 + rnd() * 16) | 0},${(13 + rnd() * 12) | 0},${0.22 + rnd() * 0.3})`;
+      hx.fillStyle = "rgba(0,0,0,0.18)";
+      ax.fillStyle = "rgba(70,70,70,0.22)";
+      ax.beginPath();
+      ax.arc(px, py, rad * 1.4, 0, TAU);
+      ax.fill();
+    } else {
+      // Dewy pebble / slate grain
+      x.fillStyle = `rgba(92,108,118,${0.12 + rnd() * 0.16})`;
+      hx.fillStyle = "rgba(255,255,255,0.25)";
+      rx.fillStyle = "rgba(110,110,110,0.45)";
+    }
+    x.beginPath();
+    x.ellipse(px, py, rad, rad * (0.55 + rnd() * 0.7), rnd() * TAU, 0, TAU);
+    x.fill();
+    hx.beginPath();
+    hx.arc(px, py, rad, 0, TAU);
+    hx.fill();
+    rx.beginPath();
+    rx.arc(px, py, rad, 0, TAU);
+    rx.fill();
+  }
+
+  const normal = normalFromHeight(h, 2.8);
+  h.width = 0;
+  h.height = 0;
+  return {
+    map: c,
+    normal,
+    rough: r,
+    ao,
+  };
+}
+
+export function texCourtyardSlate(size = 512): SurfaceMapsPBR {
+  const W = size;
+  const H = size;
+  const c = cvs(W, H);
+  const x = c.getContext("2d")!;
+  const h = cvs(W, H);
+  const hx = h.getContext("2d")!;
+  const r = cvs(W, H);
+  const rx = r.getContext("2d")!;
+  const ao = cvs(W, H);
+  const ax = ao.getContext("2d")!;
+  const rnd = mulberry32(314);
+  const sc = W / 1024;
+
+  x.fillStyle = "#161f2b";
+  x.fillRect(0, 0, W, H);
+  hx.fillStyle = "#989898";
+  hx.fillRect(0, 0, W, H);
+  rx.fillStyle = "#989898";
+  rx.fillRect(0, 0, W, H);
+  ax.fillStyle = "#f2f2f2";
+  ax.fillRect(0, 0, W, H);
+
+  const rows = 6;
+  const rowH = H / rows;
+  for (let row = 0; row < rows; row++) {
+    const cols = 4;
+    const colW = W / cols;
+    const offset = row % 2 === 0 ? 0 : colW * 0.5;
+    for (let col = -1; col <= cols; col++) {
+      const px = col * colW + offset;
+      const py = row * rowH;
+      const tone = 0.78 + rnd() * 0.42;
+      const b = 34 * tone;
+      const g = 28 * tone;
+      const rr = 22 * tone;
+      x.fillStyle = hex(rr, g, b);
+      x.fillRect(px + 3 * sc, py + 3 * sc, colW - 6 * sc, rowH - 6 * sc);
+
+      // Slight height variation per slab
+      const slabH = (128 + (rnd() - 0.5) * 44) | 0;
+      hx.fillStyle = hex(slabH, slabH, slabH);
+      hx.fillRect(px + 4 * sc, py + 4 * sc, colW - 8 * sc, rowH - 8 * sc);
+
+      // Damp specular reflection patches on slate
+      const slabR = (96 + rnd() * 98) | 0;
+      rx.fillStyle = hex(slabR, slabR, slabR);
+      rx.fillRect(px + 3 * sc, py + 3 * sc, colW - 6 * sc, rowH - 6 * sc);
+
+      // Mortar seam + AO darkening
+      x.strokeStyle = "rgba(6,9,14,0.88)";
+      x.lineWidth = Math.max(1.5, 6 * sc);
+      x.strokeRect(px, py, colW, rowH);
+      hx.strokeStyle = "#222222";
+      hx.lineWidth = Math.max(2, 8 * sc);
+      hx.strokeRect(px, py, colW, rowH);
+      ax.strokeStyle = "#4c4c4c";
+      ax.lineWidth = Math.max(2.5, 10 * sc);
+      ax.strokeRect(px, py, colW, rowH);
+    }
+  }
+
+  // Fine mineral grain & damp dew streaks
+  x.globalCompositeOperation = "overlay";
+  x.globalAlpha = 0.48;
+  x.drawImage(fbmCanvas(W, H, 511, 5, 4, 1.1), 0, 0);
+  x.globalAlpha = 1;
+  x.globalCompositeOperation = "source-over";
+
+  hx.globalAlpha = 0.34;
+  hx.drawImage(fbmCanvas(W, H, 511, 4, 8, 1.15), 0, 0);
+  hx.globalAlpha = 1;
+
+  // Glossy moonlight puddles in low patches
+  const pSize = Math.min(256, W);
+  rx.globalCompositeOperation = "darken";
+  rx.globalAlpha = 0.72;
+  rx.drawImage(fbmCanvas(pSize, pSize, 709, 4, 3, 1.55), 0, 0, W, H);
+  rx.globalAlpha = 1;
+  rx.globalCompositeOperation = "source-over";
+
+  const normal = normalFromHeight(h, 2.4);
+  h.width = 0;
+  h.height = 0;
+  return {
+    map: c,
+    normal,
+    rough: r,
+    ao,
+  };
+}
+
+export function texBark(): SurfaceMaps {
+  const W = 256;
+  const H = 512;
+  const c = cvs(W, H);
+  const x = c.getContext("2d")!;
+  const h = cvs(W, H);
+  const hx = h.getContext("2d")!;
+  const r = cvs(W, H);
+  const rx = r.getContext("2d")!;
+  const rnd = mulberry32(283);
+
+  x.fillStyle = "#1c181a";
+  x.fillRect(0, 0, W, H);
+  hx.fillStyle = "#7a7a7a";
+  hx.fillRect(0, 0, W, H);
+  rx.fillStyle = "#e8e8e8";
+  rx.fillRect(0, 0, W, H);
+
+  for (let i = 0; i < 420; i++) {
+    const px = rnd() * W;
+    const py = rnd() * H;
+    const len = 18 + rnd() * 90;
+    const wid = 1 + rnd() * 4.2;
+    const light = rnd() > 0.55;
+    x.fillStyle = light
+      ? `rgba(76,72,78,${0.12 + rnd() * 0.2})`
+      : `rgba(8,6,8,${0.32 + rnd() * 0.35})`;
+    x.fillRect(px, py, wid, len);
+    hx.fillStyle = light ? "rgba(220,220,220,0.28)" : "rgba(32,32,32,0.38)";
+    hx.fillRect(px, py, wid, len);
+  }
+
+  return {
+    map: c,
+    normal: normalFromHeight(h, 3.0),
+    rough: r,
+  };
+}
+
