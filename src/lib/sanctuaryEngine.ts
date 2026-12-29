@@ -6,6 +6,7 @@ import {
   mulberry32,
   noise2D,
   texBark,
+  texBushFoliage,
   texCourtyardSlate,
   texGlow,
   texLacquer,
@@ -162,7 +163,7 @@ export function mountSanctuaryEngine(
   const TIER: QualityTier = pickTier();
   let WANT_POST = TIER !== "mobile";
   let WANT_SHADOW = TIER !== "mobile";
-  let DPR_CAP = TIER === "mobile" ? 1.0 : TIER === "balanced" ? 1.5 : 2.0;
+  let DPR_CAP = 2.0;
 
   const PERF = { scale: 1, acc: 0, n: 0, locked: false, warmup: 10 };
 
@@ -280,7 +281,7 @@ export function mountSanctuaryEngine(
     if (!LIB[k]) LIB[k] = f() as ReturnType<typeof texWood>;
     return LIB[k] as unknown as T;
   };
-  const texSize = () => (TIER === "high" ? 1024 : TIER === "balanced" ? 512 : 256);
+  const texSize = () => (TIER === "high" ? 1024 : TIER === "balanced" ? 1024 : 512);
   const wallWood = () =>
     lib("wallWood", () => texWood(3, { boards: 7, size: texSize() }));
   const postWood = () =>
@@ -293,7 +294,7 @@ export function mountSanctuaryEngine(
     opt?: { base?: [number, number, number]; moss?: number; relief?: number }
   ) =>
     TIER === "mobile"
-      ? lib("sharedStone", () => texStone(17, { moss: 1.0, relief: 3.0, size: 256 }))
+      ? lib("sharedStone", () => texStone(17, { moss: 1.0, relief: 3.0, size: 512 }))
       : lib(key, () => texStone(seed, { ...opt, size: 512 }));
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -550,7 +551,7 @@ export function mountSanctuaryEngine(
   function initGL() {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: TIER !== "mobile" && !WANT_POST,
+      antialias: !WANT_POST,
       alpha: false,
       depth: true,
       stencil: false,
@@ -586,14 +587,14 @@ export function mountSanctuaryEngine(
     renderer.toneMapping = WANT_POST
       ? THREE.NoToneMapping
       : THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.18;
     renderer.setClearColor(0x081122, 1);
     if (WANT_SHADOW) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
     const rawAniso = renderer.capabilities.getMaxAnisotropy();
-    maxAniso = TIER === "mobile" ? Math.min(2, rawAniso) : TIER === "balanced" ? Math.min(8, rawAniso) : Math.min(16, rawAniso);
+    maxAniso = TIER === "mobile" ? Math.min(8, rawAniso) : Math.min(16, rawAniso);
 
     scene = new THREE.Scene();
     // Deep midnight-indigo horizon fog blends misty mountains seamlessly with sky dome
@@ -620,13 +621,13 @@ export function mountSanctuaryEngine(
   }
 
   function buildLights() {
-    // Cool indigo sky vs damp mossy midnight ground fill
-    scene.add(new THREE.HemisphereLight(0x7d9ed4, 0x0d1a14, 0.48));
+    // Rich cool midnight-indigo sky vs deep mossy earth fill (lifts shadows out of pitch black)
+    scene.add(new THREE.HemisphereLight(0x90b6ed, 0x1a2c20, 1.05));
 
-    // Primary crisp silver full moonlight key angled behind-right matching reference rays
-    const moonKey = new THREE.DirectionalLight(0xdceaff, 1.72);
-    moonKey.position.set(MOON_BASE.x * 1.15, MOON_BASE.y * 0.92, MOON_BASE.z * 0.35);
-    moonKey.target.position.set(0, 3.0, -24.0);
+    // Primary crisp silvery full moonlight key raking diagonally across roof tiles, rafters, stairs & bushes
+    const moonKey = new THREE.DirectionalLight(0xdceaff, 1.95);
+    moonKey.position.set(26, 36, -6);
+    moonKey.target.position.set(0, 10, -40);
     scene.add(moonKey.target);
     if (WANT_SHADOW) {
       moonKey.castShadow = true;
@@ -646,35 +647,34 @@ export function mountSanctuaryEngine(
     scene.add(moonKey);
     WORLD.key = moonKey;
 
-    // Soft cool front-left rim fill so smoked cedar timber, stone stairs & pink flowers stay readable
-    const frontFill = new THREE.DirectionalLight(0x88a8dc, 0.68);
-    frontFill.position.set(-14, 15, 22);
-    frontFill.target.position.set(0, 3.0, -18);
+    // Silvery-blue front fill sculpting curved roof tiles, brackets, balcony balusters & dark cedar pillars
+    const frontFill = new THREE.DirectionalLight(0xa4c4f0, 1.35);
+    frontFill.position.set(14, 24, 28);
+    frontFill.target.position.set(0, 13, -44);
     scene.add(frontFill.target);
     scene.add(frontFill);
 
-    // Warm sanctuary interior porch lantern light
-    const hallL = new THREE.PointLight(0xffa648, 5.2, 26, 1.5);
-    hallL.position.set(0, PODIUM + 2.8, TEMPLE_Z + 8.0);
+    // Warm golden sanctuary porch lantern light washing over cedar beams & terrace steps
+    const hallL = new THREE.PointLight(0xffa642, 16.0, 36, 1.35);
+    hallL.position.set(0, PODIUM + 3.4, TEMPLE_Z + 7.6);
     scene.add(hallL);
     WORLD.hallLight = hallL;
 
-    const stairL = new THREE.PointLight(0xffa44a, 3.4, 18, 1.7);
-    stairL.position.set(0, 7.0, -25.0);
+    const stairL = new THREE.PointLight(0xffa44a, 6.2, 24, 1.5);
+    stairL.position.set(0, 7.6, -24.0);
     scene.add(stairL);
 
-    // Low warm amber bounce creating the glistening reflection streak on the wet cobblestone walkway
-    const toriiL = new THREE.PointLight(0xff9a3e, 4.6, 22, 1.55);
-    toriiL.position.set(0, 2.0, 2.2);
+    // Low warm amber bounce creating a smooth glistening golden reflection down the wet cobblestones
+    const toriiL = new THREE.PointLight(0xff9e3e, 12.5, 30, 1.42);
+    toriiL.position.set(0, 3.0, 1.2);
     scene.add(toriiL);
 
-    if (TIER !== "mobile") {
-      [-1, 1].forEach((s) => {
-        const w = new THREE.PointLight(0xff9c42, 2.6, 14, 1.8);
-        w.position.set(s * 10.8, PODIUM + 1.8, TEMPLE_Z + 6.0);
-        scene.add(w);
-      });
-    }
+    // Warm wing pavilion bounce lights on all tiers so side timbers glow warmly like reference 2
+    [-1, 1].forEach((s) => {
+      const w = new THREE.PointLight(0xff9f3e, 9.5, 22, 1.45);
+      w.position.set(s * 11.2, PODIUM + 2.4, TEMPLE_Z + 6.2);
+      scene.add(w);
+    });
   }
 
   function buildCourtyardAndPodium() {
@@ -710,11 +710,11 @@ export function mountSanctuaryEngine(
         normalMap: slateNormal,
         roughnessMap: tx(slateT.rough!, { wrap: THREE.RepeatWrapping, repeat: [2.2, 6.2], srgb: false }),
         aoMap: tx(slateT.ao, { wrap: THREE.RepeatWrapping, repeat: [2.2, 6.2], srgb: false }),
-        aoMapIntensity: 0.85,
-        normalScale: new THREE.Vector2(1.05, 1.05),
-        roughness: 0.34,
-        metalness: 0.28,
-        color: 0x9aa8b8,
+        aoMapIntensity: 0.72,
+        normalScale: new THREE.Vector2(0.78, 0.78),
+        roughness: 0.42,
+        metalness: 0.1,
+        color: 0xbac8da,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -840,83 +840,92 @@ export function mountSanctuaryEngine(
     const g = new THREE.Group();
     const pWood = postWood();
     const wWood = wallWood();
-    // Warm-cool temple-only material grading matching the reference picture:
-    // warmer smoked espresso cedar near the porch lantern, cooler slate-charcoal aloft.
+    // Warm-cool temple material grading tuned for both desktop PBR & mobile (no env map):
+    // lower metalness prevents dark metals turning black; cool moonlight bounce defines roof tiles.
     const lowerBeamMat = surface(pWood, [1.5, 1.5], {
-      color: 0x6a5547,
-      roughness: 0.66,
-      metalness: 0.1,
-      normal: 1.3,
-    });
-    const upperTimberMat = surface(pWood, [1.5, 1.5], {
-      color: 0x445163,
+      color: 0xa07f66,
       roughness: 0.64,
-      metalness: 0.14,
+      metalness: 0.04,
       normal: 1.25,
     });
-    const timber = surface(wWood, [4, 1.6], {
-      color: 0x4a4542,
-      roughness: 0.78,
-      normal: 1.4,
+    const upperTimberMat = surface(pWood, [1.5, 1.5], {
+      color: 0x7488a0,
+      roughness: 0.62,
+      metalness: 0.06,
+      normal: 1.2,
     });
-    const upperWallMat = surface(wWood, [3.2, 1.4], {
-      color: 0x3b4452,
-      roughness: 0.78,
+    const timber = surface(wWood, [4, 1.6], {
+      color: 0x6c6158,
+      roughness: 0.74,
       normal: 1.35,
     });
-    const darkTrim = surface(pWood, [1.1, 1.0], {
-      color: 0x242c36,
+    const upperWallMat = surface(wWood, [3.2, 1.4], {
+      color: 0x5c6a7d,
       roughness: 0.74,
+      normal: 1.3,
+    });
+    const darkTrim = surface(pWood, [1.1, 1.0], {
+      color: 0x384352,
+      roughness: 0.72,
       normal: 1.1,
-      metalness: 0.1,
+      metalness: 0.05,
     });
     const gold = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xb89652,
-        roughness: 0.3,
-        metalness: 0.86,
+        color: 0xd0a85c,
+        roughness: 0.36,
+        metalness: 0.58,
+        emissive: new THREE.Color(0x2a1d08),
+        emissiveIntensity: 0.4,
       })
     );
     const stonePlinthMat = surface(stoneLib("plinthStone", 11), [1, 1], {
-      color: 0x7c8c9e,
-      roughness: 0.88,
-      normal: 1.3,
+      color: 0x9aaaba,
+      roughness: 0.86,
+      normal: 1.25,
     });
     const rf = lib("roof", () => texRoof(texSize()));
-    // Slate-indigo glazed ceramic roof tiles catching silver-blue moonlight
+    // Slate-indigo glazed ceramic roof tiles catching silvery-blue moonlight clearly
     const tileMat = surface(rf, [1, 1], {
-      color: 0x6684a0,
-      roughness: 0.28,
-      metalness: 0.36,
-      normal: 2.2,
+      color: 0x90aecb,
+      roughness: 0.42,
+      metalness: 0.14,
+      normal: 2.3,
     });
+    tileMat.emissive.setHex(0x0b1626);
+    tileMat.emissiveIntensity = 0.55;
     const ridgeMat = surface(rf, [2.4, 0.5], {
-      color: 0x526b84,
-      roughness: 0.32,
-      metalness: 0.38,
-      normal: 1.8,
+      color: 0x7c9ab8,
+      roughness: 0.44,
+      metalness: 0.15,
+      normal: 1.85,
     });
+    ridgeMat.emissive.setHex(0x0a1422);
+    ridgeMat.emissiveIntensity = 0.45;
     const silverLipMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x8da9c4,
-        roughness: 0.3,
-        metalness: 0.42,
+        color: 0xb6cee6,
+        roughness: 0.34,
+        metalness: 0.18,
+        emissive: new THREE.Color(0x223854),
+        emissiveIntensity: 0.38,
       })
     );
     const paper = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffd18c,
-        emissive: new THREE.Color(0xff9e3c),
-        emissiveIntensity: 1.98,
-        roughness: 0.85,
+        color: 0xffc870,
+        emissive: new THREE.Color(0xff8a24),
+        emissiveIntensity: 1.32,
+        roughness: 0.82,
         metalness: 0.0,
       })
     );
     const grid = trackMat(
       new THREE.MeshBasicMaterial({
-        map: tx(texShoji(texSize())),
+        map: tx(texShoji(1024)),
         transparent: true,
         depthWrite: false,
+        alphaTest: 0.06,
         fog: true,
       })
     );
@@ -1505,9 +1514,9 @@ export function mountSanctuaryEngine(
     balInst.computeBoundingSphere();
     g.add(balInst);
 
-    // Symmetrical 3-bay framed glowing amber shoji upper sanctuary story
+    // Symmetrical 3-bay framed glowing amber shoji upper sanctuary story (elevated clearly above balcony rail)
     for (let i = 0; i < 3; i++) {
-      bay(1.28, 1.5, -2.9 + i * 2.9, F + 9.48, TEMPLE_Z + 3.12, upperTimberMat);
+      bay(1.44, 1.66, -2.9 + i * 2.9, F + 9.65, TEMPLE_Z + 3.14, upperTimberMat);
     }
 
     // Subtle slim aged-bronze tablet nestled cleanly in the frieze above center bay
@@ -1576,15 +1585,15 @@ export function mountSanctuaryEngine(
     g.add(lanternGrp);
 
     const porchGlow = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(5.2, 5.0)),
+      trackGeo(new THREE.PlaneGeometry(4.6, 4.4)),
       trackMat(
         new THREE.MeshBasicMaterial({
-          map: tx(texGlow("rgba(255,204,116,0.94)", "rgba(255,134,42,0.32)")),
+          map: tx(texGlow("rgba(255,196,102,0.92)", "rgba(255,126,38,0.28)")),
           transparent: true,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           fog: false,
-          opacity: 0.66,
+          opacity: 0.48,
         })
       )
     );
@@ -1719,7 +1728,7 @@ export function mountSanctuaryEngine(
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           fog: false,
-          opacity: 0.34,
+          opacity: 0.24,
         })
       )
     );
@@ -2241,10 +2250,19 @@ export function mountSanctuaryEngine(
     }
     bushGeo.computeVertexNormals();
 
+    const bushT = lib("bushFoliage", () => texBushFoliage(256));
     const bushMat = trackMat(
       new THREE.MeshStandardMaterial({
+        map: tx(bushT.map, { wrap: THREE.RepeatWrapping, repeat: [2.4, 1.6], aniso: maxAniso }),
+        normalMap: tx(bushT.normal, {
+          wrap: THREE.RepeatWrapping,
+          repeat: [2.4, 1.6],
+          srgb: false,
+          aniso: maxAniso,
+        }),
+        normalScale: new THREE.Vector2(1.45, 1.45),
         color: 0xffffff,
-        roughness: 0.86,
+        roughness: 0.88,
         metalness: 0.02,
       })
     );
@@ -2302,8 +2320,8 @@ export function mountSanctuaryEngine(
       sc.set(sp.sx, sp.sy, sp.sz);
       m4.compose(p, q, sc);
       inst.setMatrixAt(i, m4);
-      // Rich moonlit emerald-jade evergreen foliage
-      c.setRGB(0.08 + rnd() * 0.06, 0.25 + rnd() * 0.14, 0.14 + rnd() * 0.08);
+      // Rich dark moonlit olive-emerald Japanese shrub foliage (never cartoon mint green)
+      c.setRGB(0.28 + rnd() * 0.16, 0.36 + rnd() * 0.18, 0.24 + rnd() * 0.12);
       inst.setColorAt(i, c);
     });
     inst.instanceMatrix.needsUpdate = true;
@@ -3268,13 +3286,13 @@ export function mountSanctuaryEngine(
           const avgMs = PERF.acc / PERF.n;
           PERF.acc = 0;
           PERF.n = 0;
-          if (avgMs > 26.0) {
+          if (avgMs > 42.0) {
             if (WANT_POST) {
               WANT_POST = false;
               renderer.outputColorSpace = THREE.SRGBColorSpace;
               renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            } else if (PERF.scale > 0.78) {
-              PERF.scale = 0.76;
+            } else if (TIER !== "mobile" && PERF.scale > 0.86) {
+              PERF.scale = 0.85;
               PERF.locked = true;
               resize();
             } else {
@@ -3392,7 +3410,7 @@ export function mountSanctuaryEngine(
           moonRadius: MOON_BASE.r,
           cloudOctaves: TIER === "mobile" ? 3 : 5,
           starCount: TIER === "mobile" ? 520 : TIER === "balanced" ? 1050 : 1600,
-          lunarSize: TIER === "high" ? 1024 : TIER === "balanced" ? 512 : 256,
+          lunarSize: TIER === "mobile" ? 512 : 1024,
           mobile: TIER === "mobile",
           maxAniso,
           trackGeo,

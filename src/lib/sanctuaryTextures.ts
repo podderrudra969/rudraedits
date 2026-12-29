@@ -834,19 +834,20 @@ export function texLacquer(size = 512): SurfaceMaps {
   return { map: c, normal, rough: r };
 }
 
-export function texShoji(width = 512) {
+export function texShoji(width = 1024) {
   const W = width;
   const H = Math.round(width * 0.75);
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   x.clearRect(0, 0, W, H);
-  x.fillStyle = "rgba(228,222,206,.055)";
+  // Subtle warm paper grain tint without washing out dark kumiko lines
+  x.fillStyle = "rgba(255,196,112,.06)";
   x.fillRect(0, 0, W, H);
-  x.strokeStyle = "rgba(10,8,7,.88)";
-  const cols = 12;
-  const rows = 9;
+  x.strokeStyle = "rgba(18,11,7,.94)";
+  const cols = 8;
+  const rows = 6;
   const s = W / 1024;
-  x.lineWidth = Math.max(1.5, 5 * s);
+  x.lineWidth = Math.max(4.5, 11 * s);
   for (let i = 1; i < cols; i++) {
     x.beginPath();
     x.moveTo((W / cols) * i, 0);
@@ -859,14 +860,62 @@ export function texShoji(width = 512) {
     x.lineTo(W, (H / rows) * j);
     x.stroke();
   }
-  x.lineWidth = Math.max(3.5, 13 * s);
-  x.strokeStyle = "rgba(8,6,5,.95)";
+  x.lineWidth = Math.max(8, 22 * s);
+  x.strokeStyle = "rgba(14,9,6,.98)";
   x.strokeRect(0, 0, W, H);
   x.beginPath();
   x.moveTo(W / 2, 0);
   x.lineTo(W / 2, H);
   x.stroke();
   return c;
+}
+
+export function texBushFoliage(size = 256): SurfaceMaps {
+  const W = size;
+  const H = size;
+  const c = cvs(W, H);
+  const x = c.getContext("2d")!;
+  const h = cvs(W, H);
+  const hx = h.getContext("2d")!;
+  const rnd = mulberry32(417);
+  x.fillStyle = "#18281c";
+  x.fillRect(0, 0, W, H);
+  hx.fillStyle = "#3a3a3a";
+  hx.fillRect(0, 0, W, H);
+  const count = Math.round((size / 256) * 900);
+  for (let i = 0; i < count; i++) {
+    const px = rnd() * W;
+    const py = rnd() * H;
+    const rx = (3.5 + rnd() * 6.5) * (size / 256);
+    const ry = (2.0 + rnd() * 4.2) * (size / 256);
+    const ang = rnd() * TAU;
+    const shade = 0.55 + rnd() * 0.9;
+    const r = Math.min(255, Math.round(32 * shade));
+    const g = Math.min(255, Math.round(64 * shade));
+    const b = Math.min(255, Math.round(42 * shade));
+    x.save();
+    x.translate(px, py);
+    x.rotate(ang);
+    x.fillStyle = `rgb(${r},${g},${b})`;
+    x.beginPath();
+    x.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    x.fill();
+    x.restore();
+
+    const hv = Math.min(255, Math.round(80 + 160 * (0.4 + rnd() * 0.6)));
+    hx.save();
+    hx.translate(px, py);
+    hx.rotate(ang);
+    hx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    hx.beginPath();
+    hx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    hx.fill();
+    hx.restore();
+  }
+  const normal = normalFromHeight(h, 3.2);
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal };
 }
 
 export function texLeaf() {

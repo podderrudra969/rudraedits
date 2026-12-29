@@ -342,15 +342,15 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
 
   // Soft silver atmospheric halo sprite backing the 3D moon
   const moonHalo = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(moonRadius * 6.8, moonRadius * 6.8)),
+    trackGeo(new THREE.PlaneGeometry(moonRadius * 5.8, moonRadius * 5.8)),
     trackMat(
       new THREE.MeshBasicMaterial({
-        map: makeTex(texGlow("rgba(225,238,255,0.95)", "rgba(135,172,235,0.34)")),
+        map: makeTex(texGlow("rgba(218,234,255,0.88)", "rgba(110,152,218,0.24)")),
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
-        opacity: 0.56,
+        opacity: 0.36,
       })
     )
   );
@@ -358,7 +358,7 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
   moonHalo.renderOrder = -1;
   scene.add(moonHalo);
 
-  // Diagonal volumetric silver-blue light shafts fanning down behind the temple roof eave
+  // Smooth diagonal volumetric silver-blue light shafts fanning down behind the temple roof eave
   const rayMat = trackMat(
     new THREE.ShaderMaterial({
       uniforms: {
@@ -374,20 +374,23 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
       fragmentShader: /* glsl */ `
         uniform float uT;
         varying vec2 vUv;
+        float dither(vec2 p) {
+          return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        }
         void main() {
-          vec2 p = vUv - vec2(0.46, 0.72);
+          vec2 p = vUv - vec2(0.46, 0.78);
           float dist = length(p);
           float ang = atan(p.y, p.x);
-          // Favor diagonal beams fanning downward-right and softly downward-left
-          float downFan = smoothstep(0.15, -0.35, p.y);
-          float rayA = pow(max(0.5 + 0.5 * sin(ang * 9.0 + uT * 0.14), 1e-4), 3.4);
-          float rayB = pow(max(0.5 + 0.5 * sin(ang * 15.0 - 1.3 - uT * 0.09), 1e-4), 4.8);
-          float rays = (rayA * 0.65 + rayB * 0.55) * downFan;
-          float radFade = smoothstep(0.06, 0.22, dist) * smoothstep(0.68, 0.16, dist);
-          float coreFade = smoothstep(0.76, 0.26, dist) * 0.26;
-          float edgeMask = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x) * smoothstep(0.0, 0.2, vUv.y);
-          float alpha = (rays * radFade * 0.52 + coreFade * downFan * 0.56) * edgeMask;
-          vec3 col = mix(vec3(0.48, 0.66, 0.94), vec3(0.88, 0.94, 1.0), clamp(rayA, 0.0, 1.0));
+          float downFan = smoothstep(0.18, -0.28, p.y);
+          float rayA = pow(max(0.5 + 0.5 * sin(ang * 8.0 + uT * 0.08), 1e-4), 4.0);
+          float rayB = pow(max(0.5 + 0.5 * sin(ang * 13.0 - 1.1 - uT * 0.06), 1e-4), 5.4);
+          float rays = (rayA * 0.55 + rayB * 0.45) * downFan;
+          float radFade = smoothstep(0.04, 0.18, dist) * smoothstep(0.62, 0.14, dist);
+          float coreFade = smoothstep(0.68, 0.12, dist) * 0.14;
+          float edgeMask = smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x) * smoothstep(0.0, 0.24, vUv.y);
+          float alpha = clamp((rays * radFade * 0.34 + coreFade * downFan * 0.26) * edgeMask, 0.0, 0.38);
+          vec3 col = mix(vec3(0.46, 0.62, 0.88), vec3(0.84, 0.91, 1.0), clamp(rayA * 0.85, 0.0, 1.0));
+          col += dither(gl_FragCoord.xy) / 255.0;
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -395,14 +398,13 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
-      toneMapped: false,
     })
   );
   const moonRays = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(moonRadius * 11.5, moonRadius * 10.5)),
+    trackGeo(new THREE.PlaneGeometry(moonRadius * 10.2, moonRadius * 9.4)),
     rayMat
   );
-  moonRays.position.copy(moonPos).add(new THREE.Vector3(2.8, -14.0, 10.5));
+  moonRays.position.copy(moonPos).add(new THREE.Vector3(2.4, -12.5, 10.5));
   moonRays.renderOrder = 1;
   scene.add(moonRays);
 
