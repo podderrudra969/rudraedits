@@ -333,7 +333,7 @@ function injectWindShader(
         diffuseColor.rgb *= aoRoot;
         ${
           tipGlow
-            ? `diffuseColor.rgb += vec3(${tipGlow[0].toFixed(3)}, ${tipGlow[1].toFixed(3)}, ${tipGlow[2].toFixed(3)}) * pow(clamp(vTip, 0.0, 1.0), 1.9);`
+            ? `diffuseColor.rgb += vec3(${tipGlow[0].toFixed(3)}, ${tipGlow[1].toFixed(3)}, ${tipGlow[2].toFixed(3)}) * pow(clamp(vTip, 1e-4, 1.0), 1.9);`
             : ""
         }
         `
@@ -344,7 +344,7 @@ function injectWindShader(
         "#include <emissivemap_fragment>",
         /* glsl */ `
         #include <emissivemap_fragment>
-        float moonBack = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
+        float moonBack = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 1e-4, 1.0), 2.4);
         totalEmissiveRadiance += diffuseColor.rgb * vec3(0.55, 0.72, 1.0) * moonBack * ${rimStrength.toFixed(3)} * smoothstep(0.2, 1.0, vTip);
         `
       );

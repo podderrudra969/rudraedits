@@ -87,18 +87,20 @@ void main() {
   col = mix(col, zenithCol, smoothstep(0.22, 0.85, max(elev, 0.0)));
   col = mix(belowCol, col, smoothstep(-0.08, 0.03, elev));
 
-  // Subtle violet-indigo twilight band hugging horizon
-  float band = exp(-pow((elev - 0.065) * 7.2, 2.0));
+  // Subtle violet-indigo twilight band hugging horizon (avoid pow on negative base — NaN on mobile GPUs)
+  float bandT = (elev - 0.065) * 7.2;
+  float band = exp(-(bandT * bandT));
   col += vec3(0.048, 0.055, 0.115) * band;
 
   // Faint Milky Way dust ribbon angling across upper dome
   float mwCoord = dir.x * 0.65 + dir.y * 0.35 + dir.z * 0.18;
-  float mwBand = exp(-pow((mwCoord + 0.16) * 3.8, 2.0)) * smoothstep(0.08, 0.42, elev);
+  float mwT = (mwCoord + 0.16) * 3.8;
+  float mwBand = exp(-(mwT * mwT)) * smoothstep(0.08, 0.42, elev);
   float mwNoise = fbmClouds(dir.xz * 3.4 + dir.y * 2.1);
   col += vec3(0.042, 0.058, 0.112) * mwBand * (0.45 + 0.75 * mwNoise);
 
   // Crisp silver lunar Mie scattering halo & wide atmospheric wash
-  float mu = max(dot(dir, normalize(uMoonDir)), 0.0);
+  float mu = max(dot(dir, normalize(uMoonDir)), 1e-4);
   float wideGlow = pow(mu, 5.5) * 0.18;
   float midHalo = pow(mu, 28.0) * 0.34;
   float tightCorona = pow(mu, 160.0) * 0.55;
@@ -251,7 +253,7 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
           float d = length(uv) * 2.0;
           if (d > 1.0) discard;
           float core = exp(-d * d * 7.0);
-          float glow = pow(1.0 - d, 2.2) * 0.45;
+          float glow = pow(max(1.0 - d, 1e-4), 2.2) * 0.45;
           gl_FragColor = vec4(vColor, (core + glow) * vAlpha * 0.92);
         }
       `,
@@ -324,8 +326,8 @@ export function buildSanctuarySky(opts: SanctuarySkyOptions): SanctuarySkyHandle
        vec3 nView = normal;
        vec3 vDir = normalize(vViewPosition);
        float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
-       float limb = pow(ndv, 0.42);
-       float rimGlow = pow(1.0 - ndv, 3.0);
+       float limb = pow(max(ndv, 1e-4), 0.42);
+       float rimGlow = pow(max(1.0 - ndv, 1e-4), 3.0);
        totalEmissiveRadiance *= (0.72 + 0.52 * limb);
        totalEmissiveRadiance += vec3(0.55, 0.68, 0.92) * rimGlow * 0.42;`
     );

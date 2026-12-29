@@ -280,8 +280,21 @@ export function mountSanctuaryEngine(
     if (!LIB[k]) LIB[k] = f() as ReturnType<typeof texWood>;
     return LIB[k] as unknown as T;
   };
-  const wallWood = () => lib("wallWood", () => texWood(3, { boards: 7 }));
-  const postWood = () => lib("postWood", () => texWood(29, { boards: 0 }));
+  const texSize = () => (TIER === "mobile" ? 256 : 512);
+  const wallWood = () =>
+    lib("wallWood", () => texWood(3, { boards: 7, size: texSize() }));
+  const postWood = () =>
+    TIER === "mobile"
+      ? wallWood()
+      : lib("postWood", () => texWood(29, { boards: 0, size: texSize() }));
+  const stoneLib = (
+    key: string,
+    seed: number,
+    opt?: { base?: [number, number, number]; moss?: number; relief?: number }
+  ) =>
+    TIER === "mobile"
+      ? lib("sharedStone", () => texStone(17, { moss: 1.0, relief: 3.0, size: 256 }))
+      : lib(key, () => texStone(seed, { ...opt, size: 512 }));
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometriesToDispose.push(g);
@@ -529,6 +542,9 @@ export function mountSanctuaryEngine(
       canvas,
       antialias: TIER !== "mobile" && !WANT_POST,
       alpha: false,
+      depth: true,
+      stencil: false,
+      preserveDrawingBuffer: false,
       powerPreference: TIER === "mobile" ? "default" : "high-performance",
     });
 
@@ -712,7 +728,7 @@ export function mountSanctuaryEngine(
     scene.add(pathMesh);
 
     // Raised stone stepping-curb borders framing the walkway against the meadow grass
-    const curbMat = surface(lib("graniteCurb", () => texStone(31)), [1, 4], {
+    const curbMat = surface(stoneLib("graniteCurb", 31), [1, 4], {
       color: 0x768599,
       roughness: 0.88,
       metalness: 0.04,
@@ -789,32 +805,68 @@ export function mountSanctuaryEngine(
     scene.add(rail);
   }
 
+  function getSharedLacquerMaps() {
+    if (!sharedLacquerMaps) {
+      const lacT = lib("lacquer", () => texLacquer(texSize()));
+      sharedLacquerMaps = {
+        map: tx(lacT.map, { wrap: THREE.RepeatWrapping, repeat: [2, 2], aniso: maxAniso }),
+        normal: tx(lacT.normal, {
+          wrap: THREE.RepeatWrapping,
+          repeat: [2, 2],
+          srgb: false,
+          aniso: maxAniso,
+        }),
+        rough: lacT.rough
+          ? tx(lacT.rough, { wrap: THREE.RepeatWrapping, repeat: [2, 2], srgb: false })
+          : undefined,
+      };
+    }
+    return sharedLacquerMaps;
+  }
+
   function buildTemple() {
     const g = new THREE.Group();
+    const lacMaps = getSharedLacquerMaps();
+    // Reuse shared crimson lacquer PBR maps for pillars, rails, eaves & wing pilasters (zero extra VRAM)
+    const crimsonPost = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: lacMaps.map,
+        normalMap: lacMaps.normal,
+        roughnessMap: lacMaps.rough,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        color: 0xc92624,
+        emissive: 0x240405,
+        emissiveIntensity: 0.25,
+        roughness: 0.42,
+        metalness: 0.08,
+      })
+    );
+    // Rich warm-crimson plaster & dark cedar contrast for sanctuary inner walls
     const timber = surface(wallWood(), [4, 1.6], {
-      color: 0x5c5358,
-      roughness: 0.86,
-      normal: 1.55,
+      color: 0x8f292c,
+      roughness: 0.78,
+      normal: 1.35,
     });
-    const post = surface(postWood(), [1.1, 1.0], {
-      color: 0x9b8279,
-      roughness: 0.72,
-      normal: 1.1,
-      metalness: 0.04,
+    const darkTrim = surface(postWood(), [1.1, 1.0], {
+      color: 0x3b2c32,
+      roughness: 0.76,
+      normal: 1.05,
+      metalness: 0.05,
     });
+    const post = crimsonPost;
     const gold = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xc9a04c,
+        color: 0xcfa44e,
         roughness: 0.24,
         metalness: 0.9,
       })
     );
-    const stonePlinthMat = surface(lib("plinthStone", () => texStone(11)), [1, 1], {
+    const stonePlinthMat = surface(stoneLib("plinthStone", 11), [1, 1], {
       color: 0x8090a2,
       roughness: 0.9,
       normal: 1.2,
     });
-    const rf = lib("roof", () => texRoof());
+    const rf = lib("roof", () => texRoof(texSize()));
     const tileMat = surface(rf, [1, 1], {
       color: 0x3b4d63,
       roughness: 0.48,
@@ -912,7 +964,7 @@ export function mountSanctuaryEngine(
       g.add(col);
     }
 
-    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.8, 0.42, 9.0)), post);
+    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.8, 0.42, 9.0)), darkTrim);
     sill.position.set(0, F + 0.21, TEMPLE_Z);
     g.add(sill);
 
@@ -922,19 +974,31 @@ export function mountSanctuaryEngine(
     lower.castShadow = true;
     g.add(lower);
 
-    // Upper Sanctuary Story + Balcony + Instanced Balusters
+    // Upper Sanctuary Story + Crimson Balcony + Instanced Balusters
     const up = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.0, 3.4, 6.0)), timber);
     up.position.set(0, F + 9.4, TEMPLE_Z);
     up.castShadow = true;
     g.add(up);
 
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.6, 0.28, 8.6)), post);
+    // Crisp crimson corner pillars on upper sanctuary story
+    [-5.05, 5.05].forEach((ux) => {
+      [3.04, -3.04].forEach((uz) => {
+        const upCol = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.24, 0.26, 3.55, 14)),
+          crimsonPost
+        );
+        upCol.position.set(ux, F + 9.42, TEMPLE_Z + uz);
+        g.add(upCol);
+      });
+    });
+
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.6, 0.28, 8.6)), darkTrim);
     deck.position.set(0, F + 7.72, TEMPLE_Z);
     g.add(deck);
 
     [0.1, 0.94].forEach((dy) =>
       [4.2, -4.2].forEach((dz) => {
-        const r = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.6, 0.17, 0.17)), post);
+        const r = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.6, 0.17, 0.17)), crimsonPost);
         r.position.set(0, F + 7.85 + dy, TEMPLE_Z + dz);
         g.add(r);
       })
@@ -943,7 +1007,7 @@ export function mountSanctuaryEngine(
     const balCount = 17;
     const balInst = new THREE.InstancedMesh(
       trackGeo(new THREE.BoxGeometry(0.11, 1.05, 0.11)),
-      post,
+      crimsonPost,
       balCount
     );
     for (let i = 0; i < balCount; i++) {
@@ -964,7 +1028,7 @@ export function mountSanctuaryEngine(
     plq.position.set(0, F + 9.7, TEMPLE_Z + 3.12);
     g.add(plq);
 
-    const plqIn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.54, 0.98, 0.2)), timber);
+    const plqIn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.54, 0.98, 0.2)), darkTrim);
     plqIn.position.set(0, F + 9.7, TEMPLE_Z + 3.16);
     g.add(plqIn);
 
@@ -985,12 +1049,23 @@ export function mountSanctuaryEngine(
       g.add(oni);
     });
 
-    // Flanking Side Pavilions
+    // Flanking Side Pavilions with Crimson Lacquer Pilasters & Eave Beams
     [-1, 1].forEach((s) => {
       const w = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.6, 3.4, 5.2)), timber);
       w.position.set(s * 10.6, F + 1.7, TEMPLE_Z + 1.4);
       w.castShadow = true;
       g.add(w);
+      const wingLint = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.95, 0.28, 5.45)), crimsonPost);
+      wingLint.position.set(s * 10.6, F + 3.25, TEMPLE_Z + 1.4);
+      g.add(wingLint);
+      for (let pIdx = -1; pIdx <= 1; pIdx++) {
+        const wCol = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.22, 0.25, 3.35, 12)),
+          crimsonPost
+        );
+        wCol.position.set(s * 10.6 + pIdx * 3.55, F + 1.68, TEMPLE_Z + 4.02);
+        g.add(wCol);
+      }
       for (let i = 0; i < 3; i++) {
         bay(1.32, 1.65, s * 10.6 + (i - 1) * 2.4, F + 1.8, TEMPLE_Z + 4.06);
       }
@@ -1023,18 +1098,8 @@ export function mountSanctuaryEngine(
   }
 
   function buildTorii() {
-    const lacT = lib("lacquer", () => texLacquer());
+    const { map: lacMap, normal: lacNormal, rough: lacRough } = getSharedLacquerMaps();
     // Clearcoat PBR lacquered vermilion torii on desktop/tablet; fast standard PBR on mobile
-    const lacMap = tx(lacT.map, { wrap: THREE.RepeatWrapping, repeat: [2, 2], aniso: maxAniso });
-    const lacNormal = tx(lacT.normal, {
-      wrap: THREE.RepeatWrapping,
-      repeat: [2, 2],
-      srgb: false,
-      aniso: maxAniso,
-    });
-    const lacRough = lacT.rough
-      ? tx(lacT.rough, { wrap: THREE.RepeatWrapping, repeat: [2, 2], srgb: false })
-      : undefined;
     const lac = trackMat(
       TIER === "mobile"
         ? new THREE.MeshStandardMaterial({
@@ -1184,11 +1249,24 @@ export function mountSanctuaryEngine(
   let sharedLanternGlowTex: THREE.CanvasTexture | null = null;
   let sharedBarkMat: THREE.MeshStandardMaterial | null = null;
   let sharedLeafGeo: THREE.PlaneGeometry | null = null;
+  let sharedLeafTex: THREE.CanvasTexture | null = null;
   let sharedLeafMat: THREE.MeshStandardMaterial | null = null;
+  let sharedLacquerMaps: {
+    map: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    rough?: THREE.CanvasTexture;
+  } | null = null;
+
+  function getSharedLeafTex(): THREE.CanvasTexture {
+    if (!sharedLeafTex) {
+      sharedLeafTex = tx(texLeaf());
+    }
+    return sharedLeafTex;
+  }
 
   function buildLantern(x: number, z: number, s = 1, yOverride?: number) {
     if (!sharedStoneMat) {
-      sharedStoneMat = surface(lib("granite", () => texStone(17)), [1.5, 1.5], {
+      sharedStoneMat = surface(stoneLib("granite", 17), [1.5, 1.5], {
         color: 0xaab6c6,
         roughness: 0.9,
         metalness: 0.02,
@@ -1319,7 +1397,7 @@ export function mountSanctuaryEngine(
   }
 
   function buildRocks() {
-    const stoneT = lib("boulderStone", () => texStone(53, { moss: 1.25, relief: 3.6 }));
+    const stoneT = stoneLib("boulderStone", 53, { moss: 1.25, relief: 3.6 });
     const mat = surface(stoneT, [2, 2], {
       color: 0x728494,
       roughness: 0.84,
@@ -1362,7 +1440,7 @@ export function mountSanctuaryEngine(
     });
   }
 
-  function buildMaple(seed: number, x: number, z: number, scale = 1) {
+  function buildMaple(seed: number, x: number, z: number, scale = 1, yOverride?: number) {
     const rnd = mulberry32(seed);
     const parts: THREE.BufferGeometry[] = [];
     const tips: THREE.Vector3[] = [];
@@ -1422,7 +1500,7 @@ export function mountSanctuaryEngine(
     }
 
     if (!sharedBarkMat) {
-      const barkT = lib("mapleBark", () => texBark());
+      const barkT = lib("mapleBark", () => texBark(TIER === "mobile" ? 128 : 256));
       sharedBarkMat = surface(barkT, [1, 2], { color: 0x3b3842, roughness: 0.94, normal: 1.5 });
     }
     const trunk = new THREE.Mesh(mergeGeos(parts), sharedBarkMat);
@@ -1434,12 +1512,14 @@ export function mountSanctuaryEngine(
     if (!sharedLeafMat) {
       sharedLeafMat = trackMat(
         new THREE.MeshStandardMaterial({
-          map: tx(texLeaf()),
+          map: getSharedLeafTex(),
           color: 0xffffff,
           alphaTest: 0.42,
           side: THREE.DoubleSide,
-          roughness: 0.78,
+          roughness: 0.68,
           metalness: 0.02,
+          emissive: new THREE.Color(0x3a070c),
+          emissiveIntensity: 0.42,
         })
       );
       sharedLeafMat.customProgramCacheKey = () => "maple-leaf-wind-v1";
@@ -1457,7 +1537,7 @@ export function mountSanctuaryEngine(
           );
       };
     }
-    const per = TIER === "mobile" ? 4 : TIER === "balanced" ? 7 : 10;
+    const per = TIER === "mobile" ? 5 : TIER === "balanced" ? 8 : 11;
     const inst = new THREE.InstancedMesh(sharedLeafGeo, sharedLeafMat, tips.length * per);
     const m4 = new THREE.Matrix4();
     const e = new THREE.Euler();
@@ -1468,18 +1548,26 @@ export function mountSanctuaryEngine(
     tips.forEach((t) => {
       for (let i = 0; i < per; i++) {
         const p = new THREE.Vector3(
-          t.x + (rnd() - 0.5) * 1.0,
-          t.y + (rnd() - 0.5) * 0.82,
-          t.z + (rnd() - 0.5) * 1.0
+          t.x + (rnd() - 0.5) * 1.12,
+          t.y + (rnd() - 0.5) * 0.88,
+          t.z + (rnd() - 0.5) * 1.12
         );
         e.set(rnd() * TAU, rnd() * TAU, rnd() * TAU);
         q2.setFromEuler(e);
-        const s = 0.72 + rnd() * 0.8;
+        const s = 0.82 + rnd() * 0.92;
         sc.set(s, s, s);
         m4.compose(p, q2, sc);
         inst.setMatrixAt(k, m4);
-        // Deep autumn crimson-plum foliage tinted subtly for indigo moonlight
-        c.setRGB(0.32 + rnd() * 0.24, 0.08 + rnd() * 0.07, 0.14 + rnd() * 0.09);
+        // Vibrant scarlet & ruby Japanese maple canopy contrasting against indigo night sky
+        const pick = rnd();
+        if (pick < 0.65) {
+          c.setRGB(0.76 + rnd() * 0.24, 0.08 + rnd() * 0.08, 0.08 + rnd() * 0.07);
+        } else if (pick < 0.88) {
+          c.setRGB(0.56 + rnd() * 0.2, 0.05 + rnd() * 0.05, 0.1 + rnd() * 0.06);
+        } else {
+          // Occasional amber-crimson lit tips
+          c.setRGB(0.92 + rnd() * 0.08, 0.24 + rnd() * 0.14, 0.08 + rnd() * 0.05);
+        }
         inst.setColorAt(k, c);
         k++;
       }
@@ -1491,7 +1579,12 @@ export function mountSanctuaryEngine(
     const g = new THREE.Group();
     g.add(trunk);
     g.add(inst);
-    const gy = WORLD.meadow ? WORLD.meadow.groundHeightAt(x, z) : 0;
+    const gy =
+      yOverride !== undefined
+        ? yOverride
+        : WORLD.meadow
+          ? WORLD.meadow.groundHeightAt(x, z)
+          : 0;
     g.position.set(x, gy - 0.08, z);
     g.scale.setScalar(scale);
     g.rotation.y = rnd() * TAU;
@@ -1499,10 +1592,177 @@ export function mountSanctuaryEngine(
     return g;
   }
 
+  // Sculpted trimmed green Japanese karikomi bushes flanking the monumental staircase & podium corners
+  function buildStairBushes() {
+    const rnd = mulberry32(319);
+    const n = noise2D(612);
+    const bushGeo = trackGeo(new THREE.IcosahedronGeometry(1.0, TIER === "mobile" ? 2 : 3));
+    const bp = bushGeo.attributes.position;
+    for (let i = 0; i < bp.count; i++) {
+      const vx = bp.getX(i);
+      const vy = bp.getY(i);
+      const vz = bp.getZ(i);
+      const wobble = 0.88 + 0.2 * (fbm(n, vx * 2.2, vz * 2.2 + vy * 1.4, 3, 2.0, 0.5) * 0.5 + 0.5);
+      // Flat underside & softly clipped dome profile
+      const yFlat = vy < -0.15 ? vy * 0.45 : vy * 0.72;
+      bp.setXYZ(i, vx * wobble, yFlat * wobble, vz * wobble);
+    }
+    bushGeo.computeVertexNormals();
+
+    const bushMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.86,
+        metalness: 0.02,
+      })
+    );
+
+    const spots: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
+    const stepAt = (z: number) => Math.max(0, (STAIR_Z0 - z) / STAIR_RUN - 0.5);
+    const cheekX = (z: number) => (STAIR_W + (STEPS - stepAt(z)) * 0.052) / 2 + 0.46;
+
+    // Stepped manicured green bush hedge rows hugging both outer cheeks of the staircase
+    const rows = TIER === "mobile" ? 7 : 10;
+    for (let i = 0; i < rows; i++) {
+      const t = i / (rows - 1);
+      const z = lerp(-10.2, -31.8, t);
+      const sIdx = stepAt(z);
+      const groundRise =
+        t < 0.06
+          ? WORLD.meadow
+            ? WORLD.meadow.groundHeightAt(cheekX(z) + 1.5, z)
+            : 0
+          : (sIdx / STEPS) * PODIUM * 0.82;
+      [-1, 1].forEach((side) => {
+        const bx = side * (cheekX(z) + 1.35 + (rnd() - 0.5) * 0.25);
+        const rad = 1.05 + rnd() * 0.42 + (t < 0.2 ? 0.35 : 0);
+        spots.push({
+          x: bx,
+          y: groundRise + rad * 0.32,
+          z: z + (rnd() - 0.5) * 0.35,
+          sx: rad * (1.05 + rnd() * 0.28),
+          sy: rad * (0.78 + rnd() * 0.24),
+          sz: rad * (1.1 + rnd() * 0.3),
+        });
+      });
+    }
+
+    // Lush foreground anchor bushes right outside the staircase entrance & podium base
+    [-1, 1].forEach((side) => {
+      const zBase = -10.0;
+      const gy = WORLD.meadow ? WORLD.meadow.groundHeightAt(side * 6.8, zBase) : 0;
+      spots.push({ x: side * 6.6, y: gy + 0.48, z: zBase + 1.1, sx: 1.55, sy: 0.96, sz: 1.35 });
+      spots.push({ x: side * 8.2, y: gy + 0.36, z: zBase - 0.3, sx: 1.25, sy: 0.82, sz: 1.18 });
+      // Terrace corner trimmed mounds up beside the crimson temple wings
+      spots.push({ x: side * 14.8, y: PODIUM + 0.52, z: -34.2, sx: 1.75, sy: 1.08, sz: 1.55 });
+      spots.push({ x: side * 18.2, y: PODIUM + 0.44, z: -35.8, sx: 1.38, sy: 0.88, sz: 1.28 });
+    });
+
+    const inst = new THREE.InstancedMesh(bushGeo, bushMat, spots.length);
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const c = new THREE.Color();
+    spots.forEach((sp, i) => {
+      p.set(sp.x, sp.y, sp.z);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * TAU);
+      sc.set(sp.sx, sp.sy, sp.sz);
+      m4.compose(p, q, sc);
+      inst.setMatrixAt(i, m4);
+      // Rich moonlit emerald-jade evergreen foliage
+      c.setRGB(0.08 + rnd() * 0.06, 0.25 + rnd() * 0.14, 0.14 + rnd() * 0.08);
+      inst.setColorAt(i, c);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.receiveShadow = true;
+    scene.add(inst);
+  }
+
+  // GPU-instanced fallen crimson maple leaves carpeting the damp slate path & stair base
+  function buildFallenLeaves() {
+    const N = TIER === "mobile" ? 160 : TIER === "balanced" ? 280 : 440;
+    if (!sharedLeafGeo) {
+      sharedLeafGeo = trackGeo(new THREE.PlaneGeometry(0.4, 0.4));
+    }
+    const leafTex = getSharedLeafTex();
+    const fallenMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: leafTex,
+        color: 0xffffff,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        roughness: 0.62,
+        metalness: 0.04,
+        emissive: new THREE.Color(0x280408),
+        emissiveIntensity: 0.22,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+
+    const inst = new THREE.InstancedMesh(sharedLeafGeo, fallenMat, N);
+    const rnd = mulberry32(909);
+    const m4 = new THREE.Matrix4();
+    const e = new THREE.Euler();
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const c = new THREE.Color();
+
+    for (let i = 0; i < N; i++) {
+      let lx = 0;
+      let lz = 0;
+      let ly = 0;
+      const onStairs = i > N * 0.86;
+
+      if (onStairs) {
+        // Light dusting on the lower staircase treads
+        const stepIdx = Math.floor(rnd() * 8);
+        lz = STAIR_Z0 - (stepIdx + 0.5) * STAIR_RUN + (rnd() - 0.5) * 0.36;
+        const w = STAIR_W + (STEPS - stepIdx) * 0.052;
+        lx = (rnd() - 0.5) * (w - 0.4);
+        ly = (stepIdx + 1) * (PODIUM / STEPS) + 0.042;
+      } else {
+        // Natural wind-swept carpet across damp slate walkway (richer near stone curbs)
+        lz = lerp(-10.8, 12.6, rnd());
+        const edgeBias = rnd() < 0.58 ? (rnd() < 0.5 ? -1 : 1) * (0.95 + rnd() * 1.35) : (rnd() - 0.5) * 2.2;
+        lx = clamp(edgeBias, -2.28, 2.28);
+        const gh = WORLD.meadow ? WORLD.meadow.groundHeightAt(lx, lz) : 0;
+        ly = gh + 0.072 + rnd() * 0.012;
+      }
+
+      p.set(lx, ly, lz);
+      e.set(-Math.PI / 2 + (rnd() - 0.5) * 0.22, rnd() * TAU, (rnd() - 0.5) * 0.16);
+      q.setFromEuler(e);
+      const sz = 0.52 + rnd() * 0.62;
+      sc.set(sz, sz, sz);
+      m4.compose(p, q, sc);
+      inst.setMatrixAt(i, m4);
+
+      const pick = rnd();
+      if (pick < 0.64) {
+        c.setRGB(0.68 + rnd() * 0.3, 0.07 + rnd() * 0.07, 0.08 + rnd() * 0.07);
+      } else if (pick < 0.88) {
+        c.setRGB(0.46 + rnd() * 0.18, 0.04 + rnd() * 0.04, 0.08 + rnd() * 0.06);
+      } else {
+        c.setRGB(0.84 + rnd() * 0.14, 0.22 + rnd() * 0.14, 0.08 + rnd() * 0.05);
+      }
+      inst.setColorAt(i, c);
+    }
+
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.receiveShadow = true;
+    scene.add(inst);
+  }
+
   function buildWordmark() {
-    const SZ = 240;
+    const SZ = TIER === "mobile" ? 140 : 240;
     const TRACK = 0.095;
-    const PAD = 24;
+    const PAD = Math.round(SZ * 0.1);
     const m = cvs(4, 4).getContext("2d")!;
     const fontStr = `600 ${SZ}px Onest, "Plus Jakarta Sans", sans-serif`;
     m.font = fontStr;
@@ -1688,7 +1948,7 @@ export function mountSanctuaryEngine(
     const N = isSoftwareGl || TIER === "mobile" ? 52 : TIER === "balanced" ? 120 : 200;
     const mat = trackMat(
       new THREE.MeshStandardMaterial({
-        map: tx(texLeaf()),
+        map: getSharedLeafTex(),
         alphaTest: 0.42,
         side: THREE.DoubleSide,
         color: 0xffffff,
@@ -2030,7 +2290,7 @@ export function mountSanctuaryEngine(
           " float g = fract(sin(dot(vUv*uRes + uT*137.0, vec2(12.9898,78.233)))*43758.5453);\n" +
           " c += (g-0.5)*uGrain;\n" +
           " c *= uFade;\n" +
-          " gl_FragColor = vec4(pow(max(c,0.0), vec3(1.0/2.2)), 1.0);\n" +
+          " gl_FragColor = vec4(pow(max(c,1e-4), vec3(1.0/2.2)), 1.0);\n" +
           "}",
       })
     );
@@ -2423,13 +2683,21 @@ export function mountSanctuaryEngine(
       afterDraw(frame);
     }
   };
+  let contextLostTid = 0;
   const onContextLost = (e: Event) => {
     e.preventDefault();
     running = false;
     cancelAnimationFrame(rafId);
     if (stepIdx >= JOBS.length) clearTimeout(timerId);
+    clearTimeout(contextLostTid);
+    contextLostTid = window.setTimeout(() => {
+      if (!destroyed && !running && engineActive && !document.hidden) {
+        callbacks.onFallback?.("WebGL context lost");
+      }
+    }, 1500);
   };
   const onContextRestored = () => {
+    clearTimeout(contextLostTid);
     if (destroyed || !engineActive) return;
     resize();
     running = true;
@@ -2446,7 +2714,7 @@ export function mountSanctuaryEngine(
       () => {
         if (!document.fonts || document.fonts.status === "loaded") return undefined;
         return Promise.race([
-          document.fonts.load('600 240px "Onest"').catch(() => {}),
+          document.fonts.load(`600 ${TIER === "mobile" ? 140 : 240}px "Onest"`).catch(() => {}),
           new Promise<void>((resolve) => window.setTimeout(resolve, 120)),
         ]);
       },
@@ -2511,13 +2779,25 @@ export function mountSanctuaryEngine(
       },
     ],
     [
-      "Branching maple canopy",
+      "Branching scarlet maple canopy",
       () => {
-        buildMaple(71, 13.0, -12.6, 1.06);
-        buildMaple(72, -12.0, -9.2, 0.96);
-        buildMaple(73, 9.6, -19.2, 0.84);
-        buildMaple(74, -14.8, -17.5, 1.0);
-        buildMaple(75, 16.8, -5.8, 0.9);
+        // Grand scarlet maples framing the crimson temple straight on the upper podium terrace
+        buildMaple(81, -16.8, -39.2, 1.38, PODIUM);
+        buildMaple(82, 16.8, -39.2, 1.38, PODIUM);
+        // Approach corridor maples
+        buildMaple(71, 13.0, -12.6, 1.08);
+        buildMaple(72, -12.0, -9.2, 0.98);
+        if (TIER !== "mobile") {
+          buildMaple(73, 9.6, -19.2, 0.88);
+          buildMaple(74, -14.8, -17.5, 1.04);
+        }
+      },
+    ],
+    [
+      "Planting shrubs and fallen leaves",
+      () => {
+        buildStairBushes();
+        buildFallenLeaves();
       },
     ],
     ["Cutting hero wordmark", () => buildWordmark()],
@@ -2646,6 +2926,7 @@ export function mountSanctuaryEngine(
       running = false;
       cancelAnimationFrame(rafId);
       clearTimeout(timerId);
+      clearTimeout(contextLostTid);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibility);

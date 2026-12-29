@@ -122,6 +122,8 @@ export function fbmCanvas(
     o.imageSmoothingEnabled = true;
     o.imageSmoothingQuality = "high";
     o.drawImage(n, 0, 0, W, H);
+    n.width = 0;
+    n.height = 0;
     cells *= 2;
     alpha *= 0.62;
   }
@@ -323,11 +325,13 @@ export function texWood(
     boards?: number;
     rough?: string;
     relief?: number;
+    size?: number;
   }
 ): SurfaceMaps {
   const o = opt || {};
-  const W = 512;
-  const H = 512;
+  const W = o.size || 512;
+  const H = o.size || 512;
+  const scale = W / 512;
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
@@ -429,14 +433,15 @@ export function texWood(
         flush();
       }
     }
-    for (let i = 0; i < 220; i++) {
+    const poreCount = Math.round(220 * scale);
+    for (let i = 0; i < poreCount; i++) {
       const px2 = x0 + rnd() * bw;
       const py = rnd() * H;
-      const ln = 1.5 + rnd() * 6;
+      const ln = (1.5 + rnd() * 6) * scale;
       x.fillStyle = `rgba(0,0,0,${0.1 + rnd() * 0.22})`;
-      x.fillRect(px2, py, 0.7 + rnd() * 0.7, ln);
+      x.fillRect(px2, py, Math.max(0.7, (0.7 + rnd() * 0.7) * scale), ln);
       hx.fillStyle = "rgba(0,0,0,.22)";
-      hx.fillRect(px2, py, 0.8, ln);
+      hx.fillRect(px2, py, Math.max(0.7, 0.8 * scale), ln);
     }
     if (rnd() > 0.55) {
       const kx = x0 + bw * (0.2 + rnd() * 0.6);
@@ -483,7 +488,8 @@ export function texWood(
     }
   }
 
-  for (let i = 0; i < 90; i++) {
+  const streakCount = Math.round(90 * scale);
+  for (let i = 0; i < streakCount; i++) {
     const sx = rnd() * W;
     const top = rnd() * H;
     const ln = H * (0.15 + rnd() * 0.5);
@@ -492,18 +498,23 @@ export function texWood(
     g.addColorStop(0.3, `rgba(0,0,0,${0.1 + rnd() * 0.16})`);
     g.addColorStop(1, "rgba(0,0,0,0)");
     x.fillStyle = g;
-    x.fillRect(sx, top, 0.8 + rnd() * 3.4, ln);
+    x.fillRect(sx, top, Math.max(0.8, (0.8 + rnd() * 3.4) * scale), ln);
   }
-  return { map: c, normal: normalFromHeight(h, o.relief || 2.4), rough: r };
+  const normal = normalFromHeight(h, o.relief || 2.4);
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal, rough: r };
 }
 
 export function texStone(
   seed = 17,
-  opt?: { base?: [number, number, number]; moss?: number; relief?: number }
+  opt?: { base?: [number, number, number]; moss?: number; relief?: number; size?: number }
 ): SurfaceMaps {
   const o = opt || {};
-  const W = 512;
-  const H = 512;
+  const W = o.size || 512;
+  const H = o.size || 512;
+  const area = (W / 512) * (H / 512);
+  const scale = W / 512;
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
@@ -543,15 +554,15 @@ export function texStone(
     }
   };
   speck(
-    3400,
+    Math.round(3400 * area),
     (q) => `rgba(206,210,204,${0.06 + q() * 0.2})`,
     0.6,
     2.8,
     "rgba(255,255,255,.13)"
   );
-  speck(2000, (q) => `rgba(126,136,134,${0.07 + q() * 0.2})`, 0.8, 3.4, null);
+  speck(Math.round(2000 * area), (q) => `rgba(126,136,134,${0.07 + q() * 0.2})`, 0.8, 3.4, null);
   speck(
-    1300,
+    Math.round(1300 * area),
     (q) => `rgba(8,10,12,${0.14 + q() * 0.38})`,
     0.5,
     2.4,
@@ -648,13 +659,17 @@ export function texStone(
   }
   x.putImageData(im, 0, 0);
   rx.putImageData(rm, 0, 0);
-  return { map: c, normal: normalFromHeight(h, o.relief || 3.2), rough: r };
+  const normal = normalFromHeight(h, (o.relief || 3.2) * Math.max(0.75, scale));
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal, rough: r };
 }
 
-export function texLacquer(): SurfaceMaps {
-  const W = 512;
-  const H = 512;
-  const wood = texWood(131, { base: [34, 22, 17], boards: 0 });
+export function texLacquer(size = 512): SurfaceMaps {
+  const W = size;
+  const H = size;
+  const scale = size / 512;
+  const wood = texWood(131, { base: [34, 22, 17], boards: 0, size });
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
@@ -679,11 +694,15 @@ export function texLacquer(): SurfaceMaps {
   x.globalCompositeOperation = "source-over";
   x.globalCompositeOperation = "overlay";
   x.globalAlpha = 0.5;
-  x.drawImage(fbmCanvas(W, H, 313, 5, 3, 1), 0, 0);
+  const fbmA = fbmCanvas(W, H, 313, 5, 3, 1);
+  x.drawImage(fbmA, 0, 0);
+  fbmA.width = 0;
+  fbmA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
 
-  for (let i = 0; i < 190; i++) {
+  const crackCount = Math.round(190 * scale);
+  for (let i = 0; i < crackCount; i++) {
     let px = rnd() * W;
     let py = rnd() * H;
     let a = rnd() * TAU;
@@ -705,10 +724,11 @@ export function texLacquer(): SurfaceMaps {
     hx.stroke();
   }
 
-  for (let i = 0; i < 40; i++) {
+  const chipCount = Math.round(40 * scale);
+  for (let i = 0; i < chipCount; i++) {
     const px = rnd() * W;
     const py = rnd() * H;
-    const rad = 2 + rnd() * rnd() * 17;
+    const rad = (2 + rnd() * rnd() * 17) * scale;
     const pts: number[][] = [];
     for (let k = 0; k < 9; k++) {
       const a = (k / 9) * TAU;
@@ -764,10 +784,24 @@ export function texLacquer(): SurfaceMaps {
   }
   rx.globalAlpha = 0.6;
   rx.globalCompositeOperation = "multiply";
-  rx.drawImage(fbmCanvas(W, H, 401, 4, 6, 1.2), 0, 0);
+  const fbmB = fbmCanvas(W, H, 401, 4, 6, 1.2);
+  rx.drawImage(fbmB, 0, 0);
+  fbmB.width = 0;
+  fbmB.height = 0;
   rx.globalAlpha = 1;
   rx.globalCompositeOperation = "source-over";
-  return { map: c, normal: normalFromHeight(h, 2.2), rough: r };
+  wood.map.width = 0;
+  wood.map.height = 0;
+  wood.normal.width = 0;
+  wood.normal.height = 0;
+  if (wood.rough) {
+    wood.rough.width = 0;
+    wood.rough.height = 0;
+  }
+  const normal = normalFromHeight(h, 2.2);
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal, rough: r };
 }
 
 export function texShoji(width = 512) {
@@ -928,9 +962,9 @@ export function texRidge() {
   return c;
 }
 
-export function texRoof(): SurfaceMaps {
-  const W = 512;
-  const H = 512;
+export function texRoof(size = 512): SurfaceMaps {
+  const W = size;
+  const H = size;
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
@@ -976,13 +1010,22 @@ export function texRoof(): SurfaceMaps {
   }
   x.globalCompositeOperation = "overlay";
   x.globalAlpha = 0.46;
-  x.drawImage(fbmCanvas(256, 256, 211, 5, 3, 1), 0, 0, W, H);
+  const rfNoiseA = fbmCanvas(Math.min(256, W), Math.min(256, H), 211, 5, 3, 1);
+  x.drawImage(rfNoiseA, 0, 0, W, H);
+  rfNoiseA.width = 0;
+  rfNoiseA.height = 0;
   x.globalAlpha = 1;
   x.globalCompositeOperation = "source-over";
   hx.globalAlpha = 0.3;
-  hx.drawImage(fbmCanvas(256, 256, 213, 4, 16, 1.2), 0, 0, W, H);
+  const rfNoiseB = fbmCanvas(Math.min(256, W), Math.min(256, H), 213, 4, 16, 1.2);
+  hx.drawImage(rfNoiseB, 0, 0, W, H);
+  rfNoiseB.width = 0;
+  rfNoiseB.height = 0;
   hx.globalAlpha = 1;
-  return { map: c, normal: normalFromHeight(h, 2.2) };
+  const normal = normalFromHeight(h, 2.2);
+  h.width = 0;
+  h.height = 0;
+  return { map: c, normal };
 }
 
 export function texMoon() {
@@ -1959,9 +2002,10 @@ export function texCourtyardSlate(size = 512): SurfaceMapsPBR {
   };
 }
 
-export function texBark(): SurfaceMaps {
-  const W = 256;
-  const H = 512;
+export function texBark(width = 256): SurfaceMaps {
+  const W = width;
+  const H = width * 2;
+  const scale = width / 256;
   const c = cvs(W, H);
   const x = c.getContext("2d")!;
   const h = cvs(W, H);
@@ -1977,11 +2021,12 @@ export function texBark(): SurfaceMaps {
   rx.fillStyle = "#e8e8e8";
   rx.fillRect(0, 0, W, H);
 
-  for (let i = 0; i < 420; i++) {
+  const barkCount = Math.round(420 * scale);
+  for (let i = 0; i < barkCount; i++) {
     const px = rnd() * W;
     const py = rnd() * H;
-    const len = 18 + rnd() * 90;
-    const wid = 1 + rnd() * 4.2;
+    const len = (18 + rnd() * 90) * scale;
+    const wid = Math.max(0.8, (1 + rnd() * 4.2) * scale);
     const light = rnd() > 0.55;
     x.fillStyle = light
       ? `rgba(76,72,78,${0.12 + rnd() * 0.2})`
@@ -1991,9 +2036,12 @@ export function texBark(): SurfaceMaps {
     hx.fillRect(px, py, wid, len);
   }
 
+  const normal = normalFromHeight(h, 3.0);
+  h.width = 0;
+  h.height = 0;
   return {
     map: c,
-    normal: normalFromHeight(h, 3.0),
+    normal,
     rough: r,
   };
 }
